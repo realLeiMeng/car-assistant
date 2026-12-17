@@ -56,6 +56,12 @@ class OfflineCLI(unittest.TestCase):
         self.assertIn("already exists", self.stderr.getvalue())
         self.assertEqual(self.snapshot(), before)
 
+    def test_dry_run_without_baseline_does_not_create_database(self):
+        self.assertFalse(self.db.exists())
+        self.assertEqual(self.invoke("--dry-run"), 1)
+        self.assertIn("--bootstrap", self.stderr.getvalue())
+        self.assertFalse(self.db.exists(), "--dry-run created the database on disk")
+
     def test_preview_renders_price_change_without_persisting_it(self):
         self.assertEqual(self.invoke("--bootstrap"), 0)
         before = self.snapshot()
