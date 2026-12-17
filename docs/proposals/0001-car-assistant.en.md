@@ -1,6 +1,6 @@
 # Proposal 0001: car-assistant — a daily helper for a used-car salesperson
 
-- Status: Draft v3, incorporating two rounds of Claude Code review (see section 15)
+- Status: Draft v4, incorporating three rounds of Claude Code review (see section 15)
 - Author: Lei
 - Date: 2026-12-16
 - Repo: realLeiMeng/car-assistant
@@ -129,11 +129,12 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 ### 7.1 Vehicle identity and diff rules
 
 - **Vehicles are matched on VIN or listing `id`, whichever matches**: a car that is relisted, gets a new `id` or stock #, has its VIN added later, or has a VIN typo fixed stays one car, not "sold + new". If the VIN and `id` point to different cars, alert Lei to decide.
-- **New**: a VIN seen for the first time.
+- **New**: matches no known VIN or `id`.
 - **Back in stock**: a VIN previously marked sold reappears in the listing — labelled "back in stock", not "new".
 - **Price drop**: compared with **the price last reported to the user**; only drops ≥ $100 are reported (configurable). Increases are recorded but not reported.
 - **Price added**: price goes from empty/0 to a real number — labelled "now priced", not a drop.
 - **Price on request**: `sell_price` empty or 0 — excluded from price-drop logic; no price in the post.
+- **"2 consecutive runs" means distinct days**: two observations count as two only if at least 20 hours apart (configurable). A same-day rerun (Lei retrying after an SMTP failure, or a `Persistent=true` catch-up followed by a manual run) counts once; otherwise a car missing for a few hours would be reported sold. Every "2 consecutive" rule below uses this.
 - **Sold**: absent from the listing for 2 consecutive **normal** runs, or present on `/cars/sold`. Absent once → `missing`, not reported; **absent once and then back is not reported either** — treated as if nothing happened.
 - **On both the listing and the sold page**: the listing wins (still for sale), and Lei gets an alert to check by hand.
 - **Posts and the site show only the current price** — never "was $X, now $Y", since a comparison is itself a price claim. The old → new change appears only in the email to the user, for her reference.
@@ -144,14 +145,22 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 - **Two levels of checks**:
     - **Page-level abnormal** (the whole run is void): 0 in-stock cars, or required page keys such as `vehiclesData2` missing.
     - **Car-level gaps** (that car only): a car missing a VIN, price or other field is just left out of that day's posts; the run continues. A missing VIN falls back to `id`; an empty price means price on request.
-- **Sudden drop in count**: fewer than 10 in-stock cars, or more than 30% below the last normal run, is suspicious — alert Lei and write nothing. **If 2 consecutive runs agree on the same lower count, accept it as the new baseline**, so a genuine mass sale or transfer can't freeze the tool. `--accept-snapshot` provides a manual override. Thresholds are configurable.
+- **Sudden drop in count**: fewer than 10 in-stock cars, or more than 30% below the last normal run, is suspicious — alert Lei and write nothing. Persistent scraping faults (Hillz starts paginating, the default filter changes to one lot or "featured" only, a CDN serves a stale partial page) are exactly the ones that repeat, so automatic acceptance is restricted:
+    - "2 agreeing runs" means **the same set of VINs**, not just the same count, on distinct days.
+    - **Never auto-accept below 10 cars.**
+    - **A count that looks like a page size** (10, 20, 24, 50, 100) is treated as a pagination failure, not a sale.
+    - **After acceptance, verify each car**: a car that vanished counts as sold only if it appears on `/cars/sold` or its detail page no longer shows it for sale; unverified cars stay missing and Lei is alerted. At most one extra request per car.
+    - `--accept-snapshot` lets Lei accept manually. Thresholds are configurable.
+    - On the accepting day: the previous suspicious run wrote nothing, so vanished cars are absent for the first time on the accepting run and are reported sold (after verification) a day later. That is expected.
 - **Observations and "reported" state are stored separately**:
     - Observations (each car's price, last-seen time, missing flag): **written on every normal run**.
     - "Reported to the user" state (which new cars, drops and sales she has been told about): **committed only after a successful send**, in the same database transaction as the "sent for date X" record.
-- **An abnormal run** writes neither, and doesn't count toward "absent twice → sold".
+- **An abnormal run** writes neither, and doesn't count toward "absent twice → sold"; **the user gets no email that day**, only Lei is alerted (once the site is enabled, it also keeps yesterday's site rather than deploying).
+- **"Sold, please delete posts" lists only cars that were reported to her**: a car that never made it into an email (e.g. left out for a missing field) and then sells doesn't appear, so she isn't sent hunting for a post she never made.
+- **The daily-pick rotation position** is reported state too and is committed in the same transaction as the send log.
 - **SMTP failure**: observations are written but the reported state isn't, so tomorrow's email still reports today's new cars.
 - **Crash after sending, before committing**: since both are in one transaction, a rerun treats the email as unsent and may send it again; rare and acceptable.
-- **Same-day rerun**: if "sent for date X" exists, no email is sent. `flock` only prevents concurrent runs, not reruns.
+- **Same-day rerun**: if "sent for date X" exists, no email is sent. `flock` only prevents concurrent runs, not reruns. `--force-send` lets Lei resend the same day after fixing something like the mapping table.
 - **Site deploy and email are independent**: if the email fails, the site still updates and sold cars still come off. The heartbeat is pinged only when both succeed.
 
 ### 7.3 Post structure
@@ -160,12 +169,15 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 
 - **Category priority**: a car may fall into several categories (a Tesla is both Electric and Luxury). For lead-ins and hashtags, take the first by priority: Electric > Luxury > Family > Commuter > General (configurable). On the site it can still appear on several category pages.
 - **Title formula**: Chinese "area + year/model + selling-point words + price band" (price band from the fee-inclusive total); English "Year Make Model Trim · mileage". Selling-point words come only from the suffix of the dealership's own vehicle title (e.g. "| No Accidents", "|DUAL MOTOR"), mapped to Chinese via the mapping table and kept in English if unmapped. Motor One's description body is boilerplate, so no selling points are extracted from it.
-- **Lead-in**: Chinese and English sentences per audience group (commuter, family, electric, luxury, general) in `templates/leadins.yaml`. **5–6 per group is enough to start**; a starter draft is in `docs/drafts/leadins.yaml` for Lei to review and copy over. The library grows over time: good lines from AI reference drafts (7.5) that carry no highlighted claims are added after Lei reviews them. Code rotates within the group and avoids repeating the same line for the same car back-to-back; with a small library, repeats are fine. Sentences make no claims about condition, features or capability (not "fuel-efficient", "spacious", "well maintained", "a practical pick", "great in snow") and **state no quantities or specs** — only use cases and audiences, e.g. "great for the daily commute". The character 一 in everyday phrases such as 一家人 ("the whole family"), 第一台车 ("first car") or 第一次 ("first time") is not a quantity. A test scans `leadins.yaml` against the 7.5 claim list, with an allow-list for such idioms, and fails if the library contains a claim.
+- **Lead-in**: Chinese and English sentences per audience group (commuter, family, electric, luxury, general) in `templates/leadins.yaml`. **5–6 per group is enough to start**; a starter draft is in `docs/drafts/leadins.yaml` for Lei to review and copy over. The library grows over time: good lines from AI reference drafts (7.5) that carry no highlighted claims are added after Lei reviews them. Code rotates within the group and avoids repeating the same line for the same car back-to-back; with a small library, repeats are fine. Sentences make no claims about condition, features or capability (not "fuel-efficient", "spacious", "well maintained", "a practical pick", "great in snow") and **state no quantities or specs** — only use cases and audiences, e.g. "great for the daily commute". The character 一 in everyday phrases such as 一家人 ("the whole family"), 第一台车 ("first car") or 第一次 ("first time") is not a quantity. A test scans `leadins.yaml` against the 7.5 claim list and fails if the library contains a claim. The allow-list removes only the idiom's own text before scanning — **it never skips the whole line**, or a 一台 in a line would hide anything else in it.
 - **Fact block**: year/model, mileage, colour, transmission, drivetrain, title status, detail-page and Carfax links. Chinese via the mapping table; unmapped values stay in English. **Title statuses such as Rebuilt or Salvage are always shown in the original English with a Chinese explanation; the table is reviewed by Lei, since a mistranslation would be a material misstatement.**
 - **Required and optional fields**:
     - Required: year, make, model, mileage, stock # or VIN; plus price for priced cars. If any is missing (null and empty string included), the car is left out of the email and Lei is alerted.
     - Optional: exterior and interior colour, transmission, drivetrain, Carfax link, etc. When empty, the whole line is omitted — never a blank line or "None".
+    - **Placeholder values count as empty**: odometer 0, model year 0, or a price under $500 or over $500,000 (configurable).
     - **Title status is special**: omitted when empty; whenever it has a value it must be shown, with Rebuilt, Salvage etc. verbatim plus a Chinese explanation.
+    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `rebuilt|salvage|flood|lien|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted.
+    - **Prior use (rental, taxi, police) and out-of-province fields**, if the data has them, work like title status: shown whenever they have a value. BC's ad rules on these haven't been checked; the user should ask her manager.
     - StrictUndefined catches missing keys only, not null or empty strings, so the empty-value checks live in compliance.py.
 - **The mapping table reports new values**: when a field value isn't in the table, the post keeps the English and Lei is alerted to add it.
 - **"No Accidents" rule (dealership requirement)**: cars with no accidents say "No Accidents"; cars with accidents say nothing about accidents. Write it **only when the dealership data explicitly marks it** (currently the title suffix). **Never infer "no accidents" from the absence of accident information.** When in doubt, leave it out.
@@ -177,7 +189,7 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 ### 7.4 Price line
 
 - **Default (`price_style: all_in`)**: `$47,694 (incl. $699 doc fee) + tax & licensing`; Chinese `$47,694（含 $699 doc fee）+ 税和牌照费`. That is, the website price plus the doc fee as one total, stating that it includes the fee.
-- Why: VSA's April 2026 bulletin says the advertised price must be the total price and **any additional fees must be included in the advertised price** ([VSA Industry Bulletin, 2026-04-21](https://vsabc.ca/salespeople/salesperson-resources/bulletins-alerts/vsa-industry-bulletin-april-21-2026/)). VSA's consumer self-help pages do list "price plus a document fee" as an acceptable form, but following the newer, stricter bulletin is safer. Matching the dealership's website is no defence, since the website may not comply either.
+- Why: VSA's April 2026 bulletin says the advertised price must be the total price and **any additional fees must be included in the advertised price** ([VSA Industry Bulletin, 2026-04-21](https://vsabc.ca/salespeople/salesperson-resources/bulletins-alerts/vsa-industry-bulletin-april-21-2026/)). VSA's consumer self-help pages do list "price plus a document fee" as an acceptable form ([VSA My Self-Help: Dealer fees must show up in the total price](https://www.myselfhelp.vsabc.ca/sites/default/files/2022-09/42_Support%2042_Dealer%20fees%20must%20show%20up%20in%20the%20total%20price%20of%20the%20vehicle.pdf)), but following the newer, stricter bulletin is safer. Matching the dealership's website is no defence, since the website may not comply either.
 - `price_style: plus_fees` ("$46,995 + $699 doc fee + tax & licensing") stays available as a config option. **The user should confirm which form with her manager once.**
 - **Read the doc fee from the detail-page description** and alert Lei if it differs from config, so posts don't show a stale fee after a change.
 - **Every price shown uses the fee-inclusive total**: the Chinese title's price band, the "still available?" reply, site cards and vehicle pages, and category thresholds. A $9,999 car totals $10,698 and is not "Under $10k".
@@ -196,9 +208,11 @@ But a human publishes every post, so Codex copy is useful as a **reference** tha
 - **Reference, never default**: for each car the email shows the code-generated official post first, then a separate "AI reference draft" in a differently shaded box headed "Written by AI, for reference only, may contain errors — check against the facts above before posting".
 - **Compliance stays with code**: the AI draft is only one Chinese body paragraph plus a few hashtag suggestions. Price line, Dealer #, stock #, VIN and contact details are still appended by code, so even if the user uses the AI paragraph wholesale, no compliance item is missing.
 - **Code highlights suspicious claims instead of silently deleting them**: scan the draft for numerals (Chinese numerals included), years, colours, condition and feature words (e.g. 无事故, 一手, 省油, 低里程, 空间大, 车况好, 四驱, 七座, no accidents, one owner, low mileage, fuel-efficient, AWD). Anything not backed by the car's structured data is highlighted, with a note: "highlighted claims are not on the dealership website — delete or verify". Suggested hashtags are checked the same way; any outside the whitelist are marked "use your judgement".
-- **Claim list** (extended in round 2): beyond the words above, also 准新车 ("almost new"), 车况完美 ("perfect condition"), 保养记录齐全 ("full service records"), 女士一手 ("lady owner"), 很少开 ("barely driven"), garage kept, non-smoker, certified, dealer maintained, etc. It lives in `templates/claims.yaml` and keeps growing.
+- **Claim list** lives in `templates/claims.yaml` (starter draft in `docs/drafts/claims.yaml`) and keeps growing. It covers condition and history (准新车 "almost new", 车况完美 "perfect condition", 保养记录齐全 "full service records", 女车主 "female owner", 很少开 "barely driven", 本地车 "local car", 无锈 "no rust", 无烟 "non-smoker", pets, dealer-serviced, certified, 九成新 "90% new", garage kept, ...); EV and Tesla (range, battery health, fast charging, FSD, Autopilot, self-driving); features (panoramic roof, leather, heated seats, backup camera, CarPlay, winter tires); commitments and freebies (送 "comes with", 包上牌 "registration included", warranty, free); finance and price talk (down payment, monthly payment, interest rate, zero down, special price, 捡漏 "steal", lowest price anywhere, price cut); and superlatives (最 "most", 第一 "number one", 顶级 "top-tier", 唯一 "only", 仅此一台 "just this one" — Xiaohongshu throttles absolute terms).
+- **Entries are `{pattern, field, allowed_values}`**: e.g. 四驱 (4WD) is backed only when drivetrain is AWD or 4WD. "Backed by data" becomes a lookup, and **unbacked is the default** (highlighted). 第一 needs exceptions for 第一次 / 第一台车.
 - **Codex lists its own claims**: besides the copy, the output must include `claims: [{text, field}]` mapping each claim to a data field; code checks each against the data. Not fully reliable, but cheap, and it complements the highlighting.
-- **The "no accidents" red line is by topic, not phrasing**: phrasings can never be listed in full (零事故, 没出过险, 非事故车, 原版原漆, 无泡水, accident-free, clean history, clean Carfax…). So unless the dealership data explicitly marks no accidents, the whole draft is suppressed whenever it **touches the topic at all**, matched by `事故|碰撞|出险|泡水|火烧|原漆|accident|collision|damage|carfax|history`.
+- **The "no accidents" red line is by topic, not phrasing**: phrasings can never be listed in full (零事故, 没出过险, 非事故车, 原版原漆, 无泡水, accident-free, clean history, clean Carfax…). So unless the dealership data explicitly marks no accidents, the whole draft is suppressed whenever it **touches the topic at all**, matched by `事故|碰撞|撞|剐|蹭|刮|出险|理赔|ICBC|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|accident|collision|damage|carfax|history|clean|claim|rebuilt|salvage`. This will suppress many drafts; drafts are optional, so that's acceptable, but track the suppression rate and tune if it gets too high.
+- **Normalize before scanning**: convert traditional to simplified characters with OpenCC and lowercase everything first. Codex may write 出險 or 火燒 in traditional characters, which simplified patterns would miss.
 - **Structured input only**: make, model, year, mileage, colour, transmission, drivetrain, fuel, seats, category and the dealership's title suffix — **never the website's description text**, to avoid prompt injection.
 - **Invocation** (flags confirmed present in codex-cli 0.178.0): `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules -s read-only -C <empty temp dir> --output-schema schema.json -o out.json - < prompt.txt`. One batched call per day; Python re-validates the output per car and simply omits a car's draft if its entry is bad.
 - **Isolation**: Codex runs as a separate Unix user, invoked through a narrow sudoers rule; confirm the main user's home directory is mode 750 so Codex can't read `.env` or project data; pin the model with `-m`; on a 10-minute timeout the whole process group is killed.
@@ -216,6 +230,8 @@ Each vehicle gets 4 replies, templated by code:
 | Can you go lower? | Polite, no specific price commitment, invite them in to talk |
 | Can I finance? | Link to the dealership's finance application; no rates or payments, no approval promises |
 | Do you have the Carfax? | Carfax link |
+
+**Replies that depend on optional fields need a fallback version**: for a car without a Carfax link, "Do you have the Carfax?" becomes "Happy to show you the report in person, or let me check for you" — never a blank link. The same goes for any template that uses optional fields.
 
 Every reply comes in Chinese and English, and **each English reply shows its Chinese meaning underneath in small grey text** (for the user only, not to be copied). Lei writes and reviews the English templates once, in `templates/replies.yaml`. The end of the email adds general replies: hours, address, booking a test drive, trade-ins, plus one line for moving a phone call to text (e.g. "Thanks for calling! Can I text you the details and photos right now?").
 
@@ -279,11 +295,11 @@ The dealership's website is English-only, which is hard going for Chinese-speaki
 | --- | --- | --- |
 | M0 Environment (~30 min) | VM, dedicated Unix user, venv, dedicated Gmail (2FA on, app password), `.env` mode 600 | Test email arrives |
 | M0.5 Data checks (~30 min) | Every open item in section 5, plus: is `sell_price` a discounted finance price? | Each item has an answer, written back into this proposal |
-| M1 Scrape & diff core (~1.5–2 h) | robots.txt, parsing, VIN-or-id matching, SQLite, new / sold / price drop, two-level sanity checks and the sudden-drop acceptance rule, observations separate from reported state, `--bootstrap`, `--accept-snapshot`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → new; raise a price → price drop; simulated abnormal run writes nothing; simulated send failure → reported again next day; simulated sudden drop accepted after 2 agreeing runs |
+| M1 Scrape & diff core (~1.5–2 h) | robots.txt, parsing, VIN-or-id matching, SQLite, new / sold / price drop, "2 consecutive" counted by distinct days, two-level sanity checks and the sudden-drop acceptance rule (same VIN set, page-size detection, per-car sold verification), observations separate from reported state, `--bootstrap`, `--accept-snapshot`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → new; raise a price → price drop; simulated abnormal run writes nothing; simulated send failure → reported again next day; simulated sudden drop accepted only after the same VIN set on 2 distinct days, with unverified cars kept missing; two same-day runs never mark a car sold |
 | M1.5 Rare cases (~1 h) | Back in stock, now priced, listing vs sold-page conflict, VIN/id disagreement alert, absent-once-then-back stays silent | One test per case |
-| M2 Details & posts (~2 h, after Lei prepares the mapping table, hashtag whitelist and `replies.yaml`) | Daily detail re-fetch, photo cache, mapping table (new-value alerts), sentence library (with test), hashtag whitelist, category priority, title formula, required/optional fields, empty-value checks, price line (totals everywhere), doc-fee check, canned replies | Facts checked line by line on 3 real cars; set a required field to an empty string → car left out and Lei alerted; set an optional field to null → that line disappears cleanly |
-| M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
-| M3 Daily email (~1 h) | Template, posting schedule, daily picks, 17MB attachment cap, "sent for date" record | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll; same-day rerun sends no second email |
+| M2 Details & posts (~2 h, after Lei prepares the mapping table, hashtag whitelist and `replies.yaml`) | Daily detail re-fetch, photo cache, mapping table (new-value alerts), sentence library (with test), hashtag whitelist, category priority, title formula, required/optional fields, placeholder values, empty-value checks, title-status conflict check, price line (totals everywhere), doc-fee check, canned replies (with fallbacks for missing fields) | Facts checked line by line on 3 real cars; set a required field to an empty string → car left out and Lei alerted; set an optional field to null → that line disappears cleanly; a car whose description says rebuilt but whose title status is empty is left out; a car without a Carfax link gets the fallback reply |
+| M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, OpenCC normalization, `claims.yaml` (`{pattern, field, allowed_values}`), suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, suppression-rate tracking, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
+| M3 Daily email (~1 h) | Template, posting schedule, daily picks (rotation committed with the send), 17MB attachment cap, "sent for date" record, `--force-send`, sold list limited to reported cars | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll; same-day rerun sends no second email |
 | ~~M3.5 Bilingual inventory site~~ (TODO, deferred; ~0.5–1 day when enabled; choose the domain first) | Home, category, vehicle and sold-with-recommendations pages (own cover thumbnails); deployed daily to Cloudflare Pages with wrangler, independent of the email; periodic pruning of old deployments | Chinese and English home and category pages open on a phone, and the toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold", its cover image, and 3 similar cars; footer shows Motor One, Dealer # and address |
 | M4 Scheduling & alerts (~1 h) | systemd timer (`OnCalendar=*-*-* 07:00 America/Vancouver`, `Persistent=true`), flock, exception alerts, external heartbeat, log rotation | Wrong domain → only Lei gets an alert; VM stopped for a day → heartbeat service notifies Lei; after 3 clean days, add the user as recipient |
 | M5 Phase 2 | Google Sheets customer list (service-account access, key outside the repo, never "publish to web"), follow-up reminders, needs-to-inventory matching, 7-day renewal reminders | User adds a row on her phone; that customer appears in the next day's email |
@@ -344,7 +360,13 @@ diff:
   min_price_drop: 100
   abnormal_min_count: 10
   abnormal_drop_ratio: 0.3
-  accept_after_runs: 2         # accept a lower count as the new baseline after this many agreeing runs
+  accept_after_runs: 2         # accept a lower count after this many runs (distinct days) with the same VIN set
+  min_hours_between_runs: 20   # minimum gap for two observations to count as "2 consecutive"
+  page_size_counts: [10, 20, 24, 50, 100]   # counts equal to these are treated as pagination failures
+fields:
+  min_valid_price: 500
+  max_valid_price: 500000
+  title_conflict_regex: "rebuilt|salvage|flood|lien|out of province"
 email:
   to: ["<Lei's email>"]        # add the user after M4
   alert_to: ["<Lei's email>"]
@@ -432,14 +454,14 @@ schedule_tz: America/Vancouver
 - [ ] Phase 2: whether the dealership has rules about salespeople keeping customer information personally
 - [ ] Whether OpenAI's terms allow unattended Codex use on a personal ChatGPT subscription (settle before M2.5)
 - [ ] (When the site is enabled) Site on `*.pages.dev` or a custom domain (decide before links go into posts)
+- [ ] Must ads mention prior use (rental, taxi, police) or out-of-province history? (ask the manager)
 - [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
 
-## 14. Review focus (round 3)
+## 14. Review focus (round 4)
 
-1. **Write model in 7.2**: with observations separated from reported state, does every failure combination (abnormal run, SMTP failure, crash after send) behave as intended? (The site is deferred, so skip deploy failures this round.)
-2. **Sudden-drop acceptance**: could "2 agreeing lower counts" wrongly accept a persistent scraping fault?
-3. **Required vs optional fields**: is the split sensible, and is the title-status special case enough?
-4. **With AI drafts in Chinese only**, any obvious gaps left in `claims.yaml` and the accident-topic regex?
+1. **Sudden-drop acceptance**: is same VIN set + page-size detection + per-car verification enough, or should acceptance simply be manual only?
+2. **`docs/drafts/claims.yaml` starter draft**: are the structure and coverage sensible?
+3. Once the M0.5 data checks are done, do the field names in section 5 and 7.3 need adjusting?
 
 ## 15. Review log
 
@@ -468,5 +490,15 @@ schedule_tz: America/Vancouver
 - AI drafts in Chinese only; accident-topic red line; extended claim list; Codex self-listed claims; `-m` model pin, sudoers, home dir 750; OpenAI terms moved to section 13; the user's own rewrites stated as unchecked (7.5, section 11).
 - Cloudflare: wrangler deploy, Pages-Edit-only token, pruning old deployments, choosing the domain before posting links (7.9).
 - Tonight's target reset to M0, M0.5 and the M1 core; rare cases moved to M1.5 (section 8).
+
+**Round 3 (Claude Code, 2026-12-17)** — adopted:
+
+- Bug fix: "2 consecutive runs" now means distinct days (observations at least 20 hours apart), so a same-day rerun no longer marks a briefly missing car as sold (7.1).
+- Sudden-drop auto-acceptance restricted: same VIN set, never below 10 cars, page-size detection, per-car sold verification after acceptance; expected behaviour on the accepting day stated (7.2).
+- No email on abnormal days; sold list only for reported cars; daily-pick rotation committed with the send; `--force-send` added (7.2).
+- Placeholder values treated as empty; title-status conflict check; prior-use and out-of-province fields shown whenever present; fallback versions for replies that use optional fields (7.3, 7.6).
+- "New" redefined as matching no known VIN or id (7.1).
+- Accident-topic regex extended; OpenCC and lowercase normalization; suppression-rate tracking; `claims.yaml` restructured as `{pattern, field, allowed_values}` with a starter draft; allow-list strips only the idiom text (7.3, 7.5, `docs/drafts/claims.yaml`).
+- 7.4 now cites the VSA consumer self-help page (the reviewer had not verified this claim; Claude checked it on the VSA page).
 
 **Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.

@@ -1,0 +1,72 @@
+# 可疑说法词表初稿（待 Lei 审核）——用于 AI 参考文案标红，以及句库测试
+# Claim list starter draft (pending Lei's review) — used to highlight AI reference drafts and to test the lead-in library
+#
+# 每条 / Each entry:
+#   pattern:        正则（扫描前文本已做 OpenCC 繁转简 + 小写）/ regex (text is OpenCC-simplified and lowercased first)
+#   field:          能支持这条说法的数据字段；null 表示数据永远无法支持，一律标红
+#                   data field that can back the claim; null = never backed, always highlighted
+#   allowed_values: field 取这些值时才算有依据 / values of field that back the claim
+#   except:         不算命中的日常用语 / everyday phrases that don't count as a hit
+#
+# 字段名是占位，M0.5 核对详情页真实键名后再改。Field names are placeholders until M0.5 confirms the real keys.
+# 查不到依据就默认标红。Unbacked is the default (highlighted).
+# 句库测试里，分类本身就是依据：电车分类的句子可以提"电车"（fuel_type 必为 Electric）。
+# In the lead-in test the category itself is the backing: Electric-category lines may say "electric" (fuel_type is Electric by definition).
+
+accident_topic:   # 车行没有明确标注 No Accidents 时，命中任何一个就整版隐藏
+                  # unless the dealership explicitly marks No Accidents, any hit suppresses the whole draft
+  pattern: "事故|碰撞|撞|剐|蹭|刮|出险|理赔|icbc|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|accident|collision|damage|carfax|history|clean|claim|rebuilt|salvage"
+  backed_by: {field: title_suffix, contains: "no accidents"}
+
+claims:
+  # 由数据支持的配置类说法 / spec claims that data can back
+  - {pattern: "四驱|全驱|awd|4wd|4x4|雪地", field: drivetrain, allowed_values: [AWD, 4WD]}
+  - {pattern: "七座|7座|三排|7-seat|seven-seat|third row", field: seats, allowed_values: [7, 8]}
+  - {pattern: "电车|纯电|电动|ev\\b|electric", field: fuel_type, allowed_values: [Electric]}
+  - {pattern: "混动|油电|hybrid", field: fuel_type, allowed_values: [Hybrid]}
+  - {pattern: "自动挡|automatic", field: transmission, allowed_values: [Automatic]}
+  - {pattern: "手动挡|manual", field: transmission, allowed_values: [Manual]}
+
+  # 里程和车龄类：只要出现就标红，让使用者对照事实块核对
+  # mileage/age wording: always highlight so the user checks it against the fact block
+  - {pattern: "低里程|里程少|公里数少|low mileage|low km", field: null}
+  - {pattern: "准新车|九成新|几乎全新|like new|almost new", field: null}
+
+  # 车况和历史：数据永远无法支持 / condition and history: never backed
+  - {pattern: "车况(完美|极佳|好|很好)|perfect condition|excellent condition|mint", field: null}
+  - {pattern: "保养记录|保养齐全|4s店保养|service records|dealer maintained|dealer serviced", field: null}
+  - {pattern: "一手|女车主|车主|one owner|single owner|lady owner", field: null, except: ["一手资料"]}
+  - {pattern: "很少开|没怎么开|barely driven|rarely driven", field: null}
+  - {pattern: "本地车|bc车|local car|bc car", field: null}
+  - {pattern: "无锈|no rust|rust-free", field: null}
+  - {pattern: "无烟|宠物|non-smoker|no pets|pet-free", field: null}
+  - {pattern: "车库|garage kept", field: null}
+  - {pattern: "进口|美规|加规|imported|us-spec", field: null}
+  - {pattern: "认证|cpo|certified|检测|inspected", field: null}
+
+  # 电车和 Tesla / EV and Tesla
+  - {pattern: "续航|range", field: null}
+  - {pattern: "电池(健康|很好|良好)|battery health", field: null}
+  - {pattern: "快充|超充|supercharg|fast charg", field: null}
+  - {pattern: "fsd|autopilot|自动驾驶|辅助驾驶|self-driving", field: null}
+
+  # 配置 / features
+  - {pattern: "全景天窗|天窗|sunroof|moonroof|panoramic", field: null}
+  - {pattern: "真皮|皮座|leather", field: null}
+  - {pattern: "座椅加热|方向盘加热|heated seat|heated steering", field: null}
+  - {pattern: "倒车影像|倒车雷达|backup camera|rear camera", field: null}
+  - {pattern: "carplay|android auto", field: null}
+  - {pattern: "冬胎|雪胎|winter tire|snow tire", field: null}
+  - {pattern: "省油|油耗低|fuel.efficient|great mpg|economical", field: null}
+  - {pattern: "空间大|宽敞|spacious|roomy", field: null}
+
+  # 承诺和赠送 / commitments and freebies
+  - {pattern: "送|包上牌|包过户|包|免费|free|included", field: null, except: ["包括", "包含", "接送"]}
+  - {pattern: "保修|延保|质保|warranty", field: null}
+
+  # 贷款和价格 / finance and price talk
+  - {pattern: "首付|月供|利率|低息|零首付|down payment|monthly payment|interest rate|\\bapr\\b|0 down", field: null}
+  - {pattern: "特价|捡漏|全网最低|最低价|降价|便宜|deal|steal|lowest price|price drop|reduced", field: null}
+
+  # 绝对化用语（小红书会限流）/ superlatives (Xiaohongshu throttles these)
+  - {pattern: "最|第一|顶级|唯一|仅此一台|best|#1|number one|only one", field: null, except: ["第一次", "第一台车"]}

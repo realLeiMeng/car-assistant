@@ -70,8 +70,8 @@ luxury:     # 豪华车 / Luxury
 general:    # 不属于以上分类时使用 / Fallback when no category fits
   - zh: "感兴趣的话，欢迎私信或预约看车。"
     en: "Interested? Message me or book a viewing."
-  - zh: "照片之外的细节，来店里看最清楚。"
-    en: "The best way to see the details is in person. Come by anytime."
+  - zh: "照片之外的细节，欢迎来店里看。"
+    en: "Come by anytime to see the details in person."
   - zh: "欢迎来店试驾，有问题随时问我。"
     en: "You're welcome to test drive it, and ask me anything."
   - zh: "想看更多车的话，也可以问我。"
