@@ -353,7 +353,7 @@ schedule_tz: America/Vancouver
 | Hillz redesign | No data, or false "all sold" | Validate required keys and count; on abnormal runs alert Lei only and write no snapshot |
 | Website data-entry errors | Post doesn't match the car | Dealership's responsibility; include detail and Carfax links; (optional) cross-check year/make via VIN decoding |
 | Mapping-table mistranslation (especially title status) | Material misstatement | Lei reviews the table; unmapped words stay in English; Rebuilt/Salvage shown verbatim with explanation |
-| User copies the AI reference draft wholesale | Condition claims may be false | Suspicious claims auto-highlighted; any "no accidents"-type claim suppresses the draft; compliance appended by code; box says "reference only" |
+| AI reference draft contains a claim not on the website | Missed during review | The user rewrites drafts before posting; suspicious claims are auto-highlighted to speed up her check; any "no accidents"-type claim suppresses the draft; compliance appended by code |
 | Reply GPT invents information | Same failure the dealership had before | The only LLM path code can't enforce; rules in the GPT instructions; prefer canned replies; user reads every draft |
 | Alerts share the email channel | If the VM or Gmail is down, no alert goes out | External heartbeat in M4 |
 | hillzcdn photos removed after a sale | Broken images on sold pages | Keep an own cover thumbnail per car |
