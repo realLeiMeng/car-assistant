@@ -1,6 +1,6 @@
 # 提案 0001：car-assistant 二手车销售每日助手
 
-- 状态：草案 v7，已吸收 Claude Code 六轮评审意见（见第 15 节）
+- 状态：草案 v8，已吸收 Claude Code 六轮评审意见和 M0.5 数据核对结果（见第 5 节、第 15 节）
 - 作者：Lei
 - 日期：2026-12-16
 - 仓库：realLeiMeng/car-assistant
@@ -45,56 +45,56 @@
 | 合规由代码把关 | 发信前校验每条帖子的必填字段齐全（非空），并且有 Dealer #、库存号或 VIN；有标价的车必须有价格行，"价格待询"的车不写价格行。缺必填项的车不放进邮件。 |
 | 宁可不发，不发错 | 抓取结果异常时只告警，不给使用者发"全部已售"，也不写入快照。 |
 
-## 5. 数据源（2026-12-16 在浏览器里实际看到的情况）
+## 5. 数据源（M0.5 已核对，2026-12-17）
 
-Motor One（motorone.ca）和 Newmate（newmateauto.com）都跑在 Hillz Dealer 平台上，前端是 Next.js。
+Motor One（motorone.ca）跑在 Hillz Dealer 平台上，前端是 Next.js。以下是 Claude Code 2026-12-17 做 M0.5 核对的结果（10 个只读请求，间隔 ≥ 2 秒）。
 
-**列表页** `https://<domain>/cars`
+### 5.1 核对结论
 
-- 库存在 HTML 内嵌 `<script id="__NEXT_DATA__">` 的 `props.pageProps.vehiclesData2.data`，是全量数组：Motor One 51 台，Newmate 121 台。
-- `vehiclesData` 只有当前页的 10 台，不用它。
-- 字段示例（来自 Newmate，Motor One 字段相同）：
+| 项目 | 结论 |
+| --- | --- |
+| robots.txt | 不存在（404），没有限制。 |
+| 不跑 JS 能否拿到数据 | 能。列表页和详情页直接 `curl` 都有 `__NEXT_DATA__`。 |
+| 列表是否完整 | 完整。`advanceSearchData.vehiclesCount` = 50，和 `vehiclesData2`、`vehiclesData3`、`fullSearchCount` 一致，车辆 id 也对得上。代码里加断言：`len(vehiclesData3) == vehiclesCount`，以防有隐藏的 50 台上限。 |
+| 事实字段从哪里读 | **列表页的 `vehiclesData3`**，每台车都有完整记录，不用为了事实去抓详情页。 |
+| 详情页 URL | 用 `fullIds[].slug`，如 `/cars/used/2022-tesla-modely-664658`。随便写的 slug（`/cars/used/x-664658`）返回 404，**必须用存下来的 slug**。 |
+| 已售页 `/cars/sold` | 两次都返回 500，**目前没有可用的已售页**。 |
+| 现金价和贷款价 | 没有贷款价：50 台车的 `special_price` 都是 0，`cash_price` 都是 null，`sell_price` 是唯一的价格。（页面上渲染出来的价格没有核对。） |
 
-```json
-{
-  "id": 575949,
-  "stock_NO": "004979",
-  "sell_price": 11999,
-  "odometer": 132613,
-  "cover_image": "/newmateautogroupltd/thumb-2014-Audi-Q5-646174872071607.jpg",
-  "frk_dealership_id": 930,
-  "Vehicle": {
-    "id": 645625,
-    "model_year": 2014,
-    "make": "Audi",
-    "model": "Q5",
-    "vin_number": "WA1VFCFP8EA004979"
-  }
-}
-```
+### 5.2 事实字段（`vehiclesData3` 每条记录）
 
-- `stock_NO` 按字符串处理：Motor One 带 M 前缀（如 M180241），Newmate 是纯数字且有前导零。
+| 用途 | 字段 | 说明 |
+| --- | --- | --- |
+| 识别 | `id`、`Vehicle.vin_number`、`stock_NO` | 库存号不一定带 M 前缀（那台 Tesla 是 576161），一律按字符串处理 |
+| 年份车型 | `Vehicle.model_year`、`Vehicle.make`、`Vehicle.model`、`Vehicle.trim` | 见 7.3 的标题解析 |
+| 价格 | `sell_price`、`vehicle_site_detail.call_for_price` | 价格待询看 `call_for_price` 标志，见 7.4 |
+| 里程 | `odometer`、`odometer_type` | `odometer_type` 2 = 公里（49 台），1 = 英里（1975 年的 Ford，网站显示 "27,695 MI"）。**单位必须按数据显示，不能默认公里** |
+| 驱动 | `Vehicle.drive_type` | 有 4X4 ×7；一台写的是 automatic（垃圾值，按空值处理）；一台为 null |
+| 变速箱 | `Vehicle.Transmission.name` | 另一个 transmission 字符串字段 37 台为 null，不用它；有一台两个字段互相矛盾（Manual 和 Automatic），矛盾时按空值处理并告警 Lei |
+| 燃料 | `Vehicle.fuel_type` | Gasoline ×37、Gasoline Fuel ×10、Electric ×2、Flex Fuel Capability ×1；Gasoline 和 Gasoline Fuel 映射成同一个值。目前没有混动车，插电混动在 Hillz 里怎么写仍未知 |
+| 车身 | `Vehicle.BodyStyle.name` | 库存里有一台 Kawasaki Ninja 摩托车（Motorcycle），见 7.3 |
+| 颜色 | `Vehicle.exterior_color.name`、`Vehicle.interior_color.name` | |
+| 座位数 | `Vehicle.passenger` | |
+| Carfax | `Vehicle.carfax_link` | 5 台没有链接，Carfax 备用回复从第一天就要用上 |
+| Title Status | `TitleStatus.name` | Clean ×48、Rebuilt ×1（2016 smart Fortwo）、null ×1。见下面的 5.3 |
+| 照片 | 详情页 `data2`（`media_src`、`thumbnail_src`） | 只有照片需要抓详情页，那台 Tesla 有 13 张；原图前缀 `https://hillzcdn.ca` |
+| 营业时间 | `dealerData.timeWork` | 可以从数据里读，不必写死在配置里 |
 
-**详情页** `https://<domain>/cars/used/<slug>-<id>`
+### 5.3 重要发现
 
-- 页面上能看到：车身类型、外观和内饰颜色、排量、气缸数、变速箱、驱动方式、门数、座位数、燃料类型、Title Status、卖点描述、Carfax 链接。
-- Motor One：Doc Fee $699，标价注明不含税和牌照费。Newmate：$799 documentation fee，DL#D50306。
-- **图片（已验证，Motor One 一台 2022 Tesla Model Y）**：详情页 `__NEXT_DATA__` 的 `props.pageProps` 有 `data`、`data2`、`similarData`。图片路径形如 `/motoroneautosales/2022-Tesla-ModelY-<uuid>.jpg`，带 `thumb-` 前缀的是缩略图；原图 URL = `https://hillzcdn.ca` + 去掉 `thumb-` 的路径。这台车约 12–13 张图。只取 `data` / `data2` 里的图片，`similarData` 是推荐的相似车辆，必须排除。
-- **slug 不规整**：实际看到 `/cars/used/2022-tesla-model%20y-664658` 和 `/cars/used/2024-Jeep-2024%20Jeep%20Wrangler%20Sahara-588477`，不能按规则自己拼。
-- **Motor One 车辆描述是车行统一的模板文字**（"经过多点检测、状态极佳"之类），不是每台车的真实卖点。描述末尾写着 `Dealer #: 41711 | Doc Fee: $699`。
-- **营业时间**：以网站为准，Mon–Sat 10:00–18:00，Sun 11:00–17:00。
+- **`more_option` 字段禁止使用。** 列表里每台车都带同一份 82 项的配置清单，里面有 "Accident Free""Clean CarFax""Local Vehicle"，甚至一台 Tesla 上也有"DVD 播放器""硬顶敞篷""残障辅助设备"；详情页上这个字段是空的。它是一份目录，不是这台车的数据。代码只要读了它，50 台车就会全部印上 "Accident Free"。
+- **车行网站隐藏了唯一一台 Rebuilt 车的 Title Status。** 网站只在 5 台车上显示 Title Status（`vehicle_site_detail.frk_titleStatus`），那台 smart 的页面上完全看不到 "Rebuilt"。按 7.3 的规则，我们的帖子会写出 Rebuilt，而车行自己的页面不写。这样做是对的，但**发帖前要先告诉经理**（第 13 节）。
+- **车行自己的描述里就有错误的事实**：2017 BMW X5 的描述写 "This grey 2017 BMW X5"，颜色字段却是 Black。这印证了"绝不使用描述正文"的原则。
+- **描述是一整块 HTML**，带编辑器标记；`use_default_description` 在 50 台车上都是 1，这个标志没用。模板文字有拼写和空格差异（"muti-point" / "mul ti-point" / "multi-point"，"#128-" / "# 128-"），按整行精确比对的话，50 台里有 49 台会被当成各有独特内容。处理方式见 7.3。模板里没有提到 lien，之前担心的误判没有出现。
+- **品牌写法不统一**：TOYOTA / Toyota、Mercedes-Benz / Mercedes Benz、smart、KAWASAKI，需要规范化后再匹配豪华品牌表等。
+- **车名后缀**比预想的复杂，见 7.3。
+- Motor One：Doc Fee $699，标价注明不含税和牌照费。有 2 台车的描述写的是 "$699 documentation fee" 而不是 "Doc Fee: $699"，doc fee 的正则即使只针对 Motor One 也要支持两种写法。Dealer # 41711。
+- 营业时间：Mon–Sat 10:00–18:00，Sun 11:00–17:00。
 
-**已售页** `https://<domain>/cars/sold`
+### 5.4 仍待确认
 
-**M1 第一步先确认：**
-
-- [ ] 看 `robots.txt`，确认允许抓取列表页和详情页。
-- [ ] 不跑 JS、直接 `curl` 列表页，能否拿到 `__NEXT_DATA__`。
-- [ ] `vehiclesData2.data` 是否真的是全量：找 `pageProps` 里有没有总数字段，对比数组长度。
-- [x] 详情页的图片列表在 `__NEXT_DATA__` 里；CDN 前缀是 `https://hillzcdn.ca`。
-- [ ] 详情页其余字段（颜色、变速箱、驱动、座位数、燃料类型、Title Status）在 `data` / `data2` 里的具体键名，以及燃料类型的实际取值（插电混动在 Hillz 里怎么写，`claims.yaml` 里的 `Plug-in Hybrid` 只是猜测）。
-- [ ] 详情页 URL 怎么得到：先确认列表数据里有没有现成的 slug 或 URL 字段；没有的话，测试 `/cars/used/x-<id>` 能否打开。
-- [ ] `/cars/sold` 的数据结构是否相同，能否按 VIN 或 `id` 匹配。
+- [ ] 车卖掉后页面是什么样：M1 第一次遇到车辆消失时，用存下来的 slug 抓一次它的页面，看是 404，还是带 `sold_date` / `vehicle_status` 的记录。这决定以后能不能有"已售"的正面证据。
+- [ ] 插电混动的 `fuel_type` 写法（等库存里出现混动车时确认）。
 
 ## 6. 架构
 
@@ -102,7 +102,7 @@ Motor One（motorone.ca）和 Newmate（newmateauto.com）都跑在 Hillz Dealer
 systemd timer 07:00 America/Vancouver（Persistent=true）
   → 抓列表页 → 健全性检查 ──异常──→ 只告警 Lei，不写快照，不发邮件
   → 和上次比对（SQLite，按 VIN 识别车辆）
-  → 每台在库车重新抓详情页，下载新照片
+  → 新车和需要照片的车才抓详情页，下载照片（事实全部来自列表页 vehiclesData3）
   → 代码拼标题 + 事实块（映射表）+ 句库引导语 + 白名单标签 + 合规尾部
   → 完整性与合规校验 ──不通过──→ 这台车不进邮件，告警 Lei
   → 写入本次观察结果（价格、最后出现时间等）
@@ -115,7 +115,7 @@ systemd timer 07:00 America/Vancouver（Persistent=true）
 | 部件 | 选型 | 理由 |
 | --- | --- | --- |
 | 语言 | Python 3.11+ | 抓取、邮件、图片的库都现成 |
-| 抓取 | httpx + 解析 `__NEXT_DATA__` | 数据在服务端渲染；Playwright 只作后备 |
+| 抓取 | httpx + 解析 `__NEXT_DATA__` | M0.5 已确认不需要 JS；Playwright 用不上 |
 | 存储 | SQLite 单文件 | 车辆（按 VIN）、价格历史、运行记录、发送记录 |
 | 文案 | Jinja2（StrictUndefined）+ compliance.py 的空值检查 + 人工审过的句库和映射表 | 正式帖子没有 LLM 文字；StrictUndefined 只拦缺键，null 和空字符串由 compliance.py 拦，不会输出 "None" 或空行 |
 | 邮件 | smtplib + 专用 Gmail 应用专用密码 | 免费；手机邮件 App 显示正常 |
@@ -133,11 +133,11 @@ systemd timer 07:00 America/Vancouver（Persistent=true）
 - **重新上架**：已标记为已售**或已下架**的车又出现在列表里，标为"重新上架"，不当成新车，提醒使用者重新发帖。下架的车可能是送去维修、调到别的车场，或者有一笔交易没谈成。
 - **降价**：和**上一次报告给使用者的价格**比，降幅 ≥ $100 才报告（门槛可配置）；涨价只记录，不提醒。
 - **价格补上**：价格从空或 0 变成实际数字，标为"已标价"，不算降价。
-- **价格待询**：`sell_price` 为空或为 0 时，不参与降价判断，帖子里不写价格。
+- **价格待询**：以 `vehicle_site_detail.call_for_price` 标志为准（M0.5 发现 2 台车设了这个标志，但仍然有 `sell_price`）。设了标志的车，或者 `sell_price` 为空、为 0 的车，不参与降价判断，帖子里不写价格。
 - **"连续 2 次"按不同的日子算**：两次观察之间至少隔 20 小时（可配置）才算两次。同一天重跑（比如 SMTP 失败后 Lei 手动重试，或者 `Persistent=true` 补跑后又手动跑一次）只算一次，否则一台车只消失几个小时就会被报成已售。下面所有"连续 2 次"的规则都按这个算。
 - **已下架和已售分开**：
     - **已下架**：连续 2 次（按不同日子）正常运行都不在列表里。只消失 1 次的标记为 missing，不提醒；**消失 1 次后又出现，也不提醒**。
-    - **已售**：已下架，**并且**有正面证据：出现在 `/cars/sold` 上，或者详情页数据里明确标为已售。详情页返回 404 或错误页**不算证据**，因为网站改版、路由变化会让所有车的详情页都打不开。
+    - **已售**：已下架，**并且**有正面证据（M0.5 发现 `/cars/sold` 返回 500，所以**目前所有消失的车都会标"已下架"，不会标"已售"**；见 5.4）：出现在 `/cars/sold` 上，或者详情页数据里明确标为已售。详情页返回 404 或错误页**不算证据**，因为网站改版、路由变化会让所有车的详情页都打不开。
     - 邮件里这两类都放进"官网已下架，请删帖"一栏：有证据的标"已售"，没有证据的标"已下架"。对使用者来说两者的处理一样，都是停止推广这台车；区分只是为了不把没有证据的车说成已售。
     - **对照检查**：核实已售之前，先抓 2–3 台仍在列表里的车的详情页。如果这几台也打不开，说明核实这一步本身坏了，停止核实，告警 Lei。
 - **同时出现在列表和已售页**：以列表为准（仍在售），同时告警 Lei 人工看一眼。
@@ -170,24 +170,24 @@ systemd timer 07:00 America/Vancouver（Persistent=true）
 每条帖子 = **标题 + 引导语 + 事实块 + 合规尾部 + 话题标签**，全部由代码生成。
 
 - **分类优先级**：一台车可能同时属于多个分类（如 Tesla 既是电车又是豪华车）。选引导语和标签时按优先级取第一个：电车 > 豪华 > 家用 > 代步 > 通用（可配置）；静态站上仍然可以同时出现在多个分类页。
-- **标题公式**：中文"地区 + 年份车型 + 卖点词 + 价位"（价位按含 doc fee 的总价算）；英文"年份 品牌 型号 配置 · 里程"。卖点词只能取自车行自己写的车名后缀（如 "| No Accidents"、"|DUAL MOTOR"），中文按映射表转换，表里没有的保留英文原文。Motor One 的描述正文是统一模板话术，不从中提取卖点。
+- **标题公式**：中文"地区 + 年份车型 + 卖点词 + 价位"（价位按含 doc fee 的总价算）；英文"年份 品牌 型号 配置 · 里程"。卖点词只能取自车行自己写的车名后缀，中文按映射表转换，表里没有的保留英文原文。**描述正文绝不使用**（M0.5 发现描述里有和数据矛盾的颜色）。
+- **车名解析**（M0.5）：后缀在 `Vehicle.trim` 里，`|` 后面的部分（37 台）。另有 17 台车的 `model` 字段里也带着年份和品牌，有时整个后缀都在里面，例如 `model` = `2016 MINI Cooper S Paceman ALL4 | Factory John Cooper Works Package | 62,970 km`。所以要先去掉 `model` 开头重复的年份和品牌，再从 `model` 和 `trim` 两处解析后缀。后缀里写的里程，在 14 台写了里程的车上都和 `odometer` 一致；不一致时以 `odometer` 为准并告警。
+- **里程单位**：按 `odometer_type` 显示公里或英里，绝不默认公里。
+- **摩托车**：库存里有摩托车（`BodyStyle` = Motorcycle）。摩托车不归入任何汽车分类，只用"通用"引导语；分类和引导语都按汽车写的。
 - **引导语**：按人群分类（代步、家用、电车、豪华、通用）准备中英文句子，放在 `templates/leadins.yaml`。**起步每类 5–6 句就够**，初稿见 `docs/drafts/leadins.yaml`，Lei 审过后复制过去。以后慢慢积累：AI 参考文案（7.5）里写得好、又没有标红的句子，Lei 审过就补进句库。代码按分类轮换选用，同一台车不连续重复同一句；句子少时允许重复，不影响使用。句子里不写任何关于车况、配置、能力的说法（如"省油""空间大""车况好""实在之选""雪地无忧"），**不写数量和规格**，只讲场景和人群，例如"适合上下班通勤"。"一家人""第一台车""第一次"这类日常用语里的"一"不算数量。加一个测试：用 7.5 的可疑说法词表扫描 `leadins.yaml`，句库里出现可疑说法就让测试失败。允许清单只把日常用语本身的文字去掉后再扫描，**不是跳过整句**，否则一句话里有"一台"，同一句里的其他问题也会被漏掉。
 - **事实块**：年份车型、里程、颜色、变速箱、驱动、Title Status、详情页和 Carfax 链接。中文用映射表，表里没有的保留英文。**Title Status 的 Rebuilt、Salvage 等必须原样照抄英文并加中文说明，映射表由 Lei 审过，译错属于重大失实。**
 - **必填和选填字段**：
     - 必填：年份、品牌、型号、里程、库存号或 VIN；有标价的车还要有价格。缺任何一项（包括 null 和空字符串），这台车不进邮件，并告警 Lei。
     - 选填：外观颜色、内饰颜色、变速箱、驱动、Carfax 链接等。为空时整行不显示，绝不输出空行或 "None"。
+    - **字段规范化**（M0.5）：品牌统一大小写和写法（TOYOTA → Toyota，Mercedes-Benz / Mercedes Benz 统一）；驱动方式接受 AWD、4WD、4X4，"automatic" 这类不属于驱动方式的值按空值处理；变速箱用 `Transmission.name`，两个变速箱字段矛盾时按空值处理并告警 Lei；燃料 Gasoline 和 Gasoline Fuel 视为同一个值。
+    - **禁用字段**：`more_option` 是 82 项的通用目录，不是这台车的配置，**任何地方都不许读**。加一个测试，确认代码里没有引用它。
     - **占位值当作空值**：里程为 0、年份为 0、价格低于 $500 或高于 $500,000，都按空值处理（门槛可配置）。
     - **Title Status 特殊处理**：为空时不显示；只要有值，就必须显示，Rebuilt、Salvage 等原样照抄并加中文说明。
-    - **Title Status 冲突检查**：Title Status 为空不显示，所以一台 Rebuilt 车如果这个字段没填，看起来就像干净车。只要车名、车名后缀或描述里出现 `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province`，而 Title Status 为空或写的是 Clean，这台车就不进邮件，并告警 Lei。**扫描描述前先去掉所有车共有的模板文字**：车行模板里常有"免费 Carfax 和 lien 查询"之类的话，不去掉的话每台车都会命中 lien，全部被排除。做法：
-        - 把每台车的描述按行拆开；在至少 80% 在售车的描述里都出现的行，算作模板。
-        - 按整行比较：如果一行里既有模板文字、又有"Rebuilt"这类针对这台车的词，这一行不算模板，照样扫描。
-        - 在售车至少 10 台时才这样做，车太少时 80% 的判断不可靠。
-        - 把模板行的集合存下来，集合变了就告警 Lei，说明车行改了模板。
-        - 描述末尾的 `Dealer #: 41711 | Doc Fee: $699` 会自动被识别为模板。
+    - **Title Status 冲突检查**：Title Status 为空不显示，所以一台 Rebuilt 车如果这个字段没填，看起来就像干净车。只要车名、车名后缀或描述里出现 `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province`，而 Title Status 为空或写的是 Clean，这台车就不进邮件，并告警 Lei。**描述里的模板文字按车行配置的短清单去除**：M0.5 发现模板文字有拼写和空格差异，按整行精确比对行不通。做法是：先把描述的 HTML 转成纯文本，统一大小写、空格和标点，再按配置里的模板短句清单（`dealer.boilerplate`）去掉，剩下的部分才用来做冲突检查。模板里没有提到 lien，之前担心的误判没有出现。
     - **曾作租赁 / 出租车 / 警车、外省车等字段**：如果数据里有，和 Title Status 一样处理，只要有值就必须显示。BC 对广告里是否必须写这些没有核实，请使用者问一下经理。
     - StrictUndefined 只能拦住缺键，拦不住 null 和空字符串，所以空值检查放在 compliance.py 里做。
 - **映射表自动报新词**：遇到映射表里没有的字段值，帖子里先保留英文，同时告警 Lei，把新词补进表里。
-- **车名后缀的识别**：Hillz 的车名写法不统一（如 "|DUAL MOTOR"、"| No Accidents"），后缀解析用一个公共函数，"无事故"匹配 `no\s*accidents?|accident[\s-]*free`，帖子和 AI 参考文案共用这个函数。
+- **车名后缀的识别**：后缀解析用一个公共函数，帖子和 AI 参考文案共用。M0.5 看到无事故有四种写法：NO ACCIDENT（7 台）、No Accidents、No Accident、No Reported Accidents。匹配用 `no\s*(reported\s*)?accidents?|accident[\s-]*free`。**照抄车行原文，绝不统一改写成 "No Accidents"**：No Reported Accidents（"无报告事故"）是更弱的说法，改写就夸大了。
 - **"No Accidents" 规则（车行要求）**：无事故的车写 "No Accidents / 无事故"，有事故的车不提事故。只有车行数据里**明确标注**时（目前的来源是车名后缀）才写；**不能因为数据里没提到事故就推断为无事故**。拿不准时宁可不写。
 - **合规尾部**：价格行（见 7.4）、Stock #、VIN、车行名称、Dealer #、地址。
 - **联系方式按平台区分，统一引导文字沟通**（使用者英文口语不流利，到店环节由英文流利的同事协助）：Marketplace 和 Kijiji 版结尾留两个号："Text/WhatsApp: <使用者电话> · Call: <同事名> <同事电话>"；小红书版不写电话、微信、二维码（小红书把这些算作引流违规），改为"私信咨询"。措辞放在配置 `contact_cta`。
@@ -199,12 +199,12 @@ systemd timer 07:00 America/Vancouver（Persistent=true）
 - **默认写法（`price_style: all_in`）**：`$47,694（含 $699 doc fee）+ 税和牌照费`，英文 `$47,694 (incl. $699 doc fee) + tax & licensing`。即官网标价加 doc fee 的合计，并注明其中包含 doc fee。
 - 理由：VSA 2026 年 4 月的公告要求广告价格必须是总价，**任何额外费用都要包含在广告价格里**（[VSA Industry Bulletin, 2026-04-21](https://vsabc.ca/salespeople/salesperson-resources/bulletins-alerts/vsa-industry-bulletin-april-21-2026/)）。VSA 的消费者自助页面虽然把"价格后面写 plus doc fee"列为可以接受的写法之一（[VSA My Self-Help: Dealer fees must show up in the total price](https://www.myselfhelp.vsabc.ca/sites/default/files/2022-09/42_Support%2042_Dealer%20fees%20must%20show%20up%20in%20the%20total%20price%20of%20the%20vehicle.pdf)），但以较新、较严格的公告为准更稳妥。官网自己的写法不能作为依据，因为官网也可能不合规。
 - 保留 `price_style: plus_fees`（"$46,995 + $699 doc fee + 税和牌照费"）作为配置选项。**用哪种写法请使用者跟经理确认一次**。
-- **doc fee 从详情页描述里读**，和配置不一致时告警 Lei，以免车行调价后帖子还写旧数字。
+- **doc fee 从描述里读**，和配置不一致时告警 Lei，以免车行调价后帖子还写旧数字。
 - **所有出现价格的地方都用含 doc fee 的总价**：中文标题里的价位、"还在吗"标准回复、静态站的车辆卡片和详情页、分类门槛。例如标价 $9,999 的车总价 $10,698，不算"一万以下"。
 - **"价格待询"的车**：不写价格行。VSA 的总价规定只在广告出现价格时适用。
-- **现金价和贷款价**：如果车行的现金价和贷款价不同，广告必须写较高的那个，或者两个都写。M1 要确认 `sell_price` 是不是贷款优惠价（有些 Hillz 车行会显示打折后的贷款价）。
+- **现金价和贷款价**：如果车行的现金价和贷款价不同，广告必须写较高的那个，或者两个都写。M0.5 确认 Motor One 没有贷款价（`special_price` 全为 0，`cash_price` 全为 null），`sell_price` 是唯一的价格。代码里仍然检查：这两个字段一旦出现非零值，就告警 Lei。
 - **电车补贴**：电车页面上绝不从价格里扣除政府补贴。如果要提补贴，单独写一行，例如"您可能符合某某补贴条件"，不改动总价。
-- **doc fee 的读取规则按车行配置**：Motor One 写的是 `Doc Fee: $699`，Newmate 写的是 `documentation fee`，正则放在配置里，换车行时一起改。
+- **doc fee 的读取规则按车行配置**：Motor One 大多写 `Doc Fee: $699`，也有 2 台写 `$699 documentation fee`，两种都要支持；Newmate 写的是 `documentation fee`。正则放在配置里，换车行时一起改。
 
 ### 7.5 Codex：AI 参考文案（M2.5，可选）
 
@@ -255,7 +255,7 @@ v1 让 Codex 直接写正式帖子的引导语和标签。评审指出：Codex �
 - 帖子和回复放在 `white-space: pre-wrap` 的块里，长按复制不丢换行；字号 ≥ 16px。
 - 照片作附件，文件名为 `<库存号>_<序号>.jpg`。新车和降价车附前 9 张（小红书九宫格），在库推荐车附前 3 张；缩到长边 1280px。**附件合计不超过 17MB**（base64 编码后约 23MB，低于 Gmail 25MB 上限）；超出的车只附封面图，并提示"其余照片明天补发"。
 - **照片缓存按 VIN（或 `id`）加图片 URL 的哈希做键**，不按库存号，避免换号后附错照片。
-- **每天重新抓每台在库车的详情页**（约 50 个请求，间隔 1–2 秒，一分钟左右），不依赖缓存。车行如果删掉了车名里的 "| No Accidents"，第二天的帖子就会跟着变。
+- **事实每天从列表页重新读取**（一个请求），不依赖缓存；车行如果删掉了车名里的 "| No Accidents"，第二天的帖子就会跟着变。详情页只为照片而抓，只抓新车和照片缓存缺失的车。
 - `--dry-run` 只生成 `data/preview.html`，不发邮件，不提交 diff。
 
 ### 7.8 回复助手 GPT（不写代码）
@@ -353,10 +353,15 @@ dealer:
   address: "128-8571 Alexandra Rd, Richmond, BC V6X 1C3"
   dl_number: "41711"           # 车行自己在网站上公布的 Dealer #
   doc_fee: 699                 # 每次运行与详情页描述核对，不一致就告警
-  doc_fee_regex: "Doc Fee:\\s*\\$([\\d,]+)"   # 按车行配置；Newmate 写的是 documentation fee
-  hours:                       # 以车行网站为准
+  doc_fee_regex: "Doc Fee:\\s*\\$([\\d,]+)|\\$([\\d,]+)\\s*documentation fee"   # 按车行配置；Motor One 两种写法都有
+  hours_from_data: true        # 从 dealerData.timeWork 读；读不到时用下面的值
+  hours:
     mon_sat: "10:00–18:00"
     sun: "11:00–17:00"
+  boilerplate:                 # 描述里的模板短句，规范化后匹配去除（M0.5 后补全）
+    - "at motorone auto sales we strive to make great offers"
+    - "multi point inspection"
+    - "dealer 41711 doc fee 699"
   price_style: all_in          # all_in：$47,694（含 $699 doc fee）；plus_fees：$46,995 + $699 doc fee。待经理确认
 salesperson:
   name_zh: "<中文名>"
@@ -378,7 +383,7 @@ fields:
   min_valid_price: 500
   max_valid_price: 500000
   title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # 扫描前先去掉共有的模板文字
-  no_accident_suffix_regex: "no\\s*accidents?|accident[\\s-]*free"
+  no_accident_suffix_regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"   # 匹配后照抄原文
 email:
   to: ["<Lei 的邮箱>"]          # M4 之后加上使用者
   alert_to: ["<Lei 的邮箱>"]
@@ -404,7 +409,7 @@ site:                          # M3.5 中英双语车源静态站
     - {zh: "一万以下代步车", en: "Under $10k", max_total: 10000}
     - {zh: "家用 SUV 和七座", en: "Family SUVs & 7-Seaters", body_types: [SUV], min_seats: 7}
     - {zh: "电车", en: "Electric", fuel_types: [Electric]}
-    - {zh: "豪华车", en: "Luxury", makes: [Mercedes Benz, BMW, Audi, Lexus, Porsche, Land Rover, Tesla], min_total: 50000}
+    - {zh: "豪华车", en: "Luxury", makes: [Mercedes-Benz, BMW, Audi, Lexus, Porsche, Land Rover, Tesla], min_total: 50000}   # 品牌先规范化再比较
 heartbeat_url: "<healthchecks.io ping 地址>"
 codex:                         # M2.5
   model: "<固定的模型名>"
@@ -469,12 +474,14 @@ schedule_tz: America/Vancouver
 - [ ] （静态站启用时再定）静态站用 `*.pages.dev` 还是买自己的域名（帖子里开始放链接之前定）
 - [ ] 车行有没有内部库存系统（只能在车行网络里访问）；如果有，它是否有官网没有的信息（如已售状态），车行是否允许销售导出数据。本工具只用公开官网，不连车行内部系统，除非车行明确同意
 - [ ] 曾作租赁 / 出租车 / 警车、外省车这类信息，广告里是否必须写（问经理）
-- [ ] `sell_price` 是现金价还是贷款优惠价（M0.5 核对；如果是贷款价，要问经理怎么写）
+- [x] `sell_price` 是现金价还是贷款优惠价：M0.5 确认没有贷款价
+- [ ] **告诉经理**：那台 2016 smart Fortwo 的 Title Status 是 Rebuilt，车行网站没显示，但我们的帖子会照实写出来
+- [ ] 库存里的摩托车要不要发帖（目前按"通用"处理）
 
-## 14. 请评审的重点（第六轮）
+## 14. 请评审的重点（第七轮）
 
-1. 修订后的 `docs/drafts/claims.yaml`（颜色、车况、新能源等条目）。
-2. M0.5 数据核对的结果出来后，据此调整第 5 节和 7.3 的字段名。
+1. 第 5 节按 M0.5 结果重写后，7.1–7.4 的规则和真实数据是否还有对不上的地方。
+2. 车名解析（7.3）：`model` 里带年份、品牌和后缀的 17 台车，解析规则是否可靠。
 
 ## 15. 评审记录
 
@@ -534,5 +541,14 @@ schedule_tz: America/Vancouver
 - 颜色正则改为由映射表的中文颜色值生成，覆盖"珍珠白""宝石蓝"这类颜色字在后的名称（7.5，`claims.yaml` 暂列常见颜色名）。
 - 燃料类型的实际取值列入 M0.5 核对；删除 ev 条目里已不起作用的例外词。
 - M2.5 时把原型整理成 `tests/test_claims.py`。
+
+**M0.5 数据核对（Claude Code，2026-12-17）**，已写入：
+
+- 第 5 节按核对结果重写：事实改从列表页 `vehiclesData3` 读，详情页只为照片而抓；slug 用 `fullIds[].slug`；`/cars/sold` 返回 500，目前没有已售证据；没有贷款价。
+- `more_option` 列为禁用字段（会让所有车都印上 "Accident Free"）。
+- 价格待询改看 `call_for_price` 标志；里程单位按 `odometer_type`；车名解析覆盖 `model` 里带年份、品牌和后缀的情况；无事故的四种写法照抄原文；字段规范化（品牌、驱动 4X4、变速箱矛盾、燃料）；摩托车只用通用引导语（7.1、7.3）。
+- 描述模板改用车行配置的短句清单，规范化后去除；描述正文绝不使用（发现颜色写错的例子）（7.3）。
+- doc fee 正则支持两种写法；营业时间可从数据读取（7.4、第 9 节）。
+- 新增待办：告诉经理 Rebuilt 车会被照实写出；摩托车是否发帖（第 13 节）。
 
 **2026-12-17 决定**：中英双语车源静态站（7.9、M3.5）暂缓，列为 TODO，使用者表示暂时不需要。

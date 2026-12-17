@@ -1,6 +1,6 @@
 # Proposal 0001: car-assistant — a daily helper for a used-car salesperson
 
-- Status: Draft v7, incorporating six rounds of Claude Code review (see section 15)
+- Status: Draft v8, incorporating six rounds of Claude Code review and the M0.5 data checks (see sections 5 and 15)
 - Author: Lei
 - Date: 2026-12-16
 - Repo: realLeiMeng/car-assistant
@@ -45,56 +45,56 @@ Phase 1 covers only the inventory → posts → email pipeline. **The copy-ready
 | Compliance enforced in code | Before sending, check that each post's required fields are present and non-empty, plus Dealer # and stock # or VIN; priced cars must have a price line, price-on-request cars get none. A car missing a required field is left out of the email. |
 | Better to send nothing than something wrong | If scraping looks abnormal, alert Lei only — never tell the user "everything sold", and don't write the snapshot. |
 
-## 5. Data source (as observed in a browser on 2026-12-16)
+## 5. Data source (M0.5 checked, 2026-12-17)
 
-Motor One (motorone.ca) and Newmate (newmateauto.com) both run on the Hillz Dealer platform with a Next.js front end.
+Motor One (motorone.ca) runs on the Hillz Dealer platform with a Next.js front end. These are the results of Claude Code's M0.5 checks on 2026-12-17 (10 read-only requests, ≥ 2 s apart).
 
-**Listing page** `https://<domain>/cars`
+### 5.1 Answers
 
-- Inventory sits in `props.pageProps.vehiclesData2.data` inside the inline `<script id="__NEXT_DATA__">`, as the full array: 51 vehicles at Motor One, 121 at Newmate.
-- `vehiclesData` holds only the 10 vehicles on the current page; don't use it.
-- Example record (from Newmate; Motor One has the same fields):
+| Item | Answer |
+| --- | --- |
+| robots.txt | Doesn't exist (404); nothing is restricted. |
+| Data without JS | Yes. A plain `curl` of the listing and detail pages both return `__NEXT_DATA__`. |
+| Is the listing complete? | Yes. `advanceSearchData.vehiclesCount` = 50, matching `vehiclesData2`, `vehiclesData3` and `fullSearchCount`; car ids match. Code asserts `len(vehiclesData3) == vehiclesCount` in case of a hidden cap of 50. |
+| Where facts come from | **The listing's `vehiclesData3`**, which has a complete record per car; no detail page needed for facts. |
+| Detail URL | `fullIds[].slug`, e.g. `/cars/used/2022-tesla-modely-664658`. An arbitrary slug (`/cars/used/x-664658`) returns 404, so **always use the stored slug**. |
+| Sold page `/cars/sold` | Returned 500 both times; **no sold page is available**. |
+| Cash vs finance price | No finance price: `special_price` = 0 and `cash_price` = null on all 50 cars, so `sell_price` is the only price. (The rendered price on the page wasn't checked.) |
 
-```json
-{
-  "id": 575949,
-  "stock_NO": "004979",
-  "sell_price": 11999,
-  "odometer": 132613,
-  "cover_image": "/newmateautogroupltd/thumb-2014-Audi-Q5-646174872071607.jpg",
-  "frk_dealership_id": 930,
-  "Vehicle": {
-    "id": 645625,
-    "model_year": 2014,
-    "make": "Audi",
-    "model": "Q5",
-    "vin_number": "WA1VFCFP8EA004979"
-  }
-}
-```
+### 5.2 Fact fields (each `vehiclesData3` record)
 
-- Treat `stock_NO` as a string: Motor One uses an M prefix (e.g. M180241); Newmate uses digits with leading zeros.
+| Purpose | Field | Notes |
+| --- | --- | --- |
+| Identity | `id`, `Vehicle.vin_number`, `stock_NO` | Stock # isn't always M-prefixed (the Tesla is 576161); always a string |
+| Year/model | `Vehicle.model_year`, `Vehicle.make`, `Vehicle.model`, `Vehicle.trim` | See title parsing in 7.3 |
+| Price | `sell_price`, `vehicle_site_detail.call_for_price` | Price on request is the `call_for_price` flag; see 7.4 |
+| Mileage | `odometer`, `odometer_type` | `odometer_type` 2 = km (49 cars), 1 = miles (the 1975 Ford renders "27,695 MI"). **Print the unit from the data; never assume km** |
+| Drivetrain | `Vehicle.drive_type` | 4X4 ×7; one car says "automatic" (junk, treat as empty); one null |
+| Transmission | `Vehicle.Transmission.name` | The other transmission string is null on 37 cars, so don't use it; one car has the two disagreeing (Manual vs Automatic) — treat a disagreement as empty and alert Lei |
+| Fuel | `Vehicle.fuel_type` | Gasoline ×37, Gasoline Fuel ×10, Electric ×2, Flex Fuel Capability ×1; map Gasoline and Gasoline Fuel to one value. No hybrids in stock, so the plug-in hybrid spelling is still unknown |
+| Body | `Vehicle.BodyStyle.name` | A Kawasaki Ninja motorcycle is in stock (Motorcycle); see 7.3 |
+| Colour | `Vehicle.exterior_color.name`, `Vehicle.interior_color.name` | |
+| Seats | `Vehicle.passenger` | |
+| Carfax | `Vehicle.carfax_link` | 5 cars have none, so the Carfax fallback reply is needed from day one |
+| Title status | `TitleStatus.name` | Clean ×48, Rebuilt ×1 (2016 smart Fortwo), null ×1; see 5.3 |
+| Photos | Detail page `data2` (`media_src`, `thumbnail_src`) | Only photos need the detail page; the Tesla has 13; full-size prefix `https://hillzcdn.ca` |
+| Hours | `dealerData.timeWork` | Can come from data instead of config |
 
-**Detail page** `https://<domain>/cars/used/<slug>-<id>`
+### 5.3 Key findings
 
-- Visible on the page: body type, exterior and interior colour, engine size, cylinders, transmission, drivetrain, doors, seats, fuel type, title status, selling-points description, Carfax link.
-- Motor One: Doc Fee $699; listed price excludes tax and licensing. Newmate: $799 documentation fee; DL#D50306.
-- **Photos (verified on a Motor One 2022 Tesla Model Y)**: the detail page's `__NEXT_DATA__` `props.pageProps` has `data`, `data2` and `similarData`. Image paths look like `/motoroneautosales/2022-Tesla-ModelY-<uuid>.jpg`; a `thumb-` prefix marks the thumbnail. Full-size URL = `https://hillzcdn.ca` + the path without `thumb-`. That car had about 12–13 photos. Take images only from `data` / `data2`; `similarData` holds recommended similar vehicles and must be excluded.
-- **Irregular slugs**: observed `/cars/used/2022-tesla-model%20y-664658` and `/cars/used/2024-Jeep-2024%20Jeep%20Wrangler%20Sahara-588477` — don't build them by rule.
-- **Motor One's vehicle descriptions are dealership-wide boilerplate** ("multi-point inspection, excellent condition"), not per-car selling points. The description ends with `Dealer #: 41711 | Doc Fee: $699`.
-- **Hours**: per the website, Mon–Sat 10:00–18:00, Sun 11:00–17:00.
+- **`more_option` must never be used.** On the listing every car carries the same 82-item feature list, including "Accident Free", "Clean CarFax" and "Local Vehicle" — even a Tesla lists "DVD Player", "Hard Top (convertible)" and "Disability Equipped". On the detail page the field is empty. It's a catalogue, not per-car data; any code reading it would print "Accident Free" on all 50 cars.
+- **The dealership's website hides its one Rebuilt car's title status.** The site shows title status on only 5 cars (`vehicle_site_detail.frk_titleStatus`), and the smart's page shows "Rebuilt" nowhere. Under 7.3 our post will say Rebuilt where the dealership's page doesn't. That's the right call, but **tell the manager before posting** (section 13).
+- **The dealership's own descriptions contain wrong facts**: the 2017 BMW X5's says "This grey 2017 BMW X5" while its colour field is Black — more reason never to use description text.
+- **Descriptions are one HTML blob** with editor markers; `use_default_description` = 1 on all 50, so the flag is useless. Boilerplate varies by typos and spacing ("muti-point" / "mul ti-point" / "multi-point", "#128-" / "# 128-"), so exact line matching would make 49 of 50 cars look unique. See 7.3 for handling. The boilerplate doesn't mention lien, so that worry didn't materialize.
+- **Make spellings vary**: TOYOTA / Toyota, Mercedes-Benz / Mercedes Benz, smart, KAWASAKI — normalize before matching the luxury list etc.
+- **Title suffixes** need more parsing than planned; see 7.3.
+- Motor One: Doc Fee $699; listed price excludes tax and licensing. Two descriptions say "$699 documentation fee" instead of "Doc Fee: $699", so the doc-fee regex needs both forms even for Motor One. Dealer # 41711.
+- Hours: Mon–Sat 10:00–18:00, Sun 11:00–17:00.
 
-**Sold page** `https://<domain>/cars/sold`
+### 5.4 Still open
 
-**Confirm first in M1:**
-
-- [ ] Check `robots.txt` allows the listing and detail pages.
-- [ ] Whether a plain `curl` (no JS) returns `__NEXT_DATA__` on the listing page.
-- [ ] Whether `vehiclesData2.data` is really complete: look for a total-count field in `pageProps` and compare with the array length.
-- [x] The photo list is in the detail page's `__NEXT_DATA__`; the CDN prefix is `https://hillzcdn.ca`.
-- [ ] Exact keys for the other detail fields (colour, transmission, drivetrain, seats, fuel type, title status) in `data` / `data2`, and the actual fuel-type values (how Hillz spells plug-in hybrid; `Plug-in Hybrid` in `claims.yaml` is a guess).
-- [ ] How to get the detail URL: check whether the listing data carries a slug or URL field; if not, test whether `/cars/used/x-<id>` resolves.
-- [ ] Whether `/cars/sold` uses the same structure and can be matched by VIN or `id`.
+- [ ] What a sold car's page looks like: the first time M1 sees a car disappear, fetch its stored slug once to see whether it's a 404 or a record with `sold_date` / `vehicle_status`. This decides whether positive sold evidence will ever exist.
+- [ ] The plug-in hybrid `fuel_type` spelling (confirm when a hybrid appears in stock).
 
 ## 6. Architecture
 
@@ -102,7 +102,7 @@ Motor One (motorone.ca) and Newmate (newmateauto.com) both run on the Hillz Deal
 systemd timer 07:00 America/Vancouver (Persistent=true)
   → fetch listing → sanity check ──abnormal──→ alert Lei only; no snapshot, no email
   → diff against last run (SQLite, vehicles keyed by VIN)
-  → re-fetch the detail page of every in-stock car; download new photos
+  → fetch detail pages only for new cars and cars missing photos (all facts come from the listing's vehiclesData3)
   → code builds title + fact block (mapping table) + library lead-in + whitelisted tags + compliance footer
   → completeness and compliance checks ──fail──→ car left out of the email; alert Lei
   → write this run's observations (prices, last-seen, etc.)
@@ -115,7 +115,7 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 | Component | Choice | Why |
 | --- | --- | --- |
 | Language | Python 3.11+ | Mature libraries for scraping, email and images |
-| Scraping | httpx + parse `__NEXT_DATA__` | Data is server-rendered; Playwright only as a fallback |
+| Scraping | httpx + parse `__NEXT_DATA__` | M0.5 confirmed no JS is needed; Playwright isn't used |
 | Storage | Single-file SQLite | Vehicles (by VIN), price history, run log, send log |
 | Copy | Jinja2 (StrictUndefined) + empty-value checks in compliance.py + human-reviewed sentence library and mapping table | No LLM text in official posts; StrictUndefined catches missing keys only, so compliance.py catches null and empty strings — never "None" or a blank line |
 | Email | smtplib + app password on a dedicated Gmail | Free; renders well in mobile mail apps |
@@ -133,11 +133,11 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 - **Back in stock**: a car previously marked sold **or delisted** reappears in the listing — labelled "back in stock", not "new", so she reposts it. A delisted car may have been under repair, moved to another lot, or held for a deal that fell through.
 - **Price drop**: compared with **the price last reported to the user**; only drops ≥ $100 are reported (configurable). Increases are recorded but not reported.
 - **Price added**: price goes from empty/0 to a real number — labelled "now priced", not a drop.
-- **Price on request**: `sell_price` empty or 0 — excluded from price-drop logic; no price in the post.
+- **Price on request**: decided by the `vehicle_site_detail.call_for_price` flag (M0.5 found 2 cars with the flag set that still have a `sell_price`). Cars with the flag, or with `sell_price` empty or 0, are excluded from price-drop logic and get no price in the post.
 - **"2 consecutive runs" means distinct days**: two observations count as two only if at least 20 hours apart (configurable). A same-day rerun (Lei retrying after an SMTP failure, or a `Persistent=true` catch-up followed by a manual run) counts once; otherwise a car missing for a few hours would be reported sold. Every "2 consecutive" rule below uses this.
 - **Delisted vs sold**:
     - **Delisted**: absent from the listing on 2 consecutive normal runs (distinct days). Absent once → `missing`, not reported; **absent once and then back is not reported either**.
-    - **Sold**: delisted **and** backed by positive evidence — listed on `/cars/sold`, or explicitly marked sold in the detail data. A 404 or error page is **not evidence**, since a site redesign or routing change would make every car's detail page fail.
+    - **Sold**: delisted **and** backed by positive evidence (M0.5 found `/cars/sold` returns 500, so **for now every vanished car is labelled "Delisted", never "Sold"**; see 5.4) — listed on `/cars/sold`, or explicitly marked sold in the detail data. A 404 or error page is **not evidence**, since a site redesign or routing change would make every car's detail page fail.
     - In the email both go in one section, "Delisted on the website — please delete posts": cars with evidence are labelled "Sold", the rest "Delisted". For the user the action is the same — stop promoting the car; the distinction just avoids calling a car sold without evidence.
     - **Control check**: before verifying sales, fetch the detail pages of 2–3 cars still listed. If those fail too, the verification step itself is broken: stop and alert Lei.
 - **On both the listing and the sold page**: the listing wins (still for sale), and Lei gets an alert to check by hand.
@@ -170,24 +170,24 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 Each post = **title + lead-in + fact block + compliance footer + hashtags**, all generated by code.
 
 - **Category priority**: a car may fall into several categories (a Tesla is both Electric and Luxury). For lead-ins and hashtags, take the first by priority: Electric > Luxury > Family > Commuter > General (configurable). On the site it can still appear on several category pages.
-- **Title formula**: Chinese "area + year/model + selling-point words + price band" (price band from the fee-inclusive total); English "Year Make Model Trim · mileage". Selling-point words come only from the suffix of the dealership's own vehicle title (e.g. "| No Accidents", "|DUAL MOTOR"), mapped to Chinese via the mapping table and kept in English if unmapped. Motor One's description body is boilerplate, so no selling points are extracted from it.
+- **Title formula**: Chinese "area + year/model + selling-point words + price band" (price band from the fee-inclusive total); English "Year Make Model Trim · mileage". Selling-point words come only from the dealership's own title suffix, mapped to Chinese via the mapping table and kept in English if unmapped. **Description text is never used** (M0.5 found a description contradicting the colour field).
+- **Title parsing** (M0.5): suffixes are in `Vehicle.trim` after `|` (37 cars). On 17 cars `model` also contains the year and make, sometimes with the whole suffix, e.g. `model` = `2016 MINI Cooper S Paceman ALL4 | Factory John Cooper Works Package | 62,970 km`. So strip a leading year and make from `model`, then parse suffixes from both `model` and `trim`. Mileage stated in suffixes matched `odometer` on all 14 cars that state one; on a mismatch, use `odometer` and alert.
+- **Mileage unit**: km or miles per `odometer_type`; never assume km.
+- **Motorcycles**: stock includes a motorcycle (`BodyStyle` = Motorcycle). Motorcycles get no car category and only general lead-ins, since categories and lead-ins are written for cars.
 - **Lead-in**: Chinese and English sentences per audience group (commuter, family, electric, luxury, general) in `templates/leadins.yaml`. **5–6 per group is enough to start**; a starter draft is in `docs/drafts/leadins.yaml` for Lei to review and copy over. The library grows over time: good lines from AI reference drafts (7.5) that carry no highlighted claims are added after Lei reviews them. Code rotates within the group and avoids repeating the same line for the same car back-to-back; with a small library, repeats are fine. Sentences make no claims about condition, features or capability (not "fuel-efficient", "spacious", "well maintained", "a practical pick", "great in snow") and **state no quantities or specs** — only use cases and audiences, e.g. "great for the daily commute". The character 一 in everyday phrases such as 一家人 ("the whole family"), 第一台车 ("first car") or 第一次 ("first time") is not a quantity. A test scans `leadins.yaml` against the 7.5 claim list and fails if the library contains a claim. The allow-list removes only the idiom's own text before scanning — **it never skips the whole line**, or a 一台 in a line would hide anything else in it.
 - **Fact block**: year/model, mileage, colour, transmission, drivetrain, title status, detail-page and Carfax links. Chinese via the mapping table; unmapped values stay in English. **Title statuses such as Rebuilt or Salvage are always shown in the original English with a Chinese explanation; the table is reviewed by Lei, since a mistranslation would be a material misstatement.**
 - **Required and optional fields**:
     - Required: year, make, model, mileage, stock # or VIN; plus price for priced cars. If any is missing (null and empty string included), the car is left out of the email and Lei is alerted.
     - Optional: exterior and interior colour, transmission, drivetrain, Carfax link, etc. When empty, the whole line is omitted — never a blank line or "None".
+    - **Field normalization** (M0.5): normalize make case and spelling (TOYOTA → Toyota; unify Mercedes-Benz / Mercedes Benz); accept AWD, 4WD and 4X4 as drivetrains and treat non-drivetrain values like "automatic" as empty; use `Transmission.name` and treat a disagreement between the two transmission fields as empty with an alert to Lei; treat Gasoline and Gasoline Fuel as one value.
+    - **Forbidden field**: `more_option` is an 82-item generic catalogue, not this car's features, and **must never be read anywhere**. A test asserts the code never references it.
     - **Placeholder values count as empty**: odometer 0, model year 0, or a price under $500 or over $500,000 (configurable).
     - **Title status is special**: omitted when empty; whenever it has a value it must be shown, with Rebuilt, Salvage etc. verbatim plus a Chinese explanation.
-    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted. **Strip the boilerplate shared by every car's description before scanning**: dealership boilerplate often says something like "free Carfax and lien search", which would otherwise match lien on every car and leave them all out. Method:
-        - Split each description into lines; a line that appears in at least 80% of in-stock cars' descriptions is boilerplate.
-        - Compare whole lines: a line mixing boilerplate with car-specific words like "Rebuilt" is not boilerplate and is still scanned.
-        - Only do this with at least 10 in-stock cars; below that the 80% test isn't reliable.
-        - Store the boilerplate set and alert Lei when it changes, which means the dealership edited its template.
-        - The trailing `Dealer #: 41711 | Doc Fee: $699` drops out as boilerplate automatically.
+    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted. **Strip description boilerplate with a short per-dealer list**: M0.5 found the boilerplate varies by typos and spacing, so exact line matching doesn't work. Convert the description HTML to plain text, normalize case, spacing and punctuation, then remove the configured boilerplate phrases (`dealer.boilerplate`); only the remainder is scanned for conflicts. The boilerplate doesn't mention lien, so that worry didn't materialize.
     - **Prior use (rental, taxi, police) and out-of-province fields**, if the data has them, work like title status: shown whenever they have a value. BC's ad rules on these haven't been checked; the user should ask her manager.
     - StrictUndefined catches missing keys only, not null or empty strings, so the empty-value checks live in compliance.py.
 - **The mapping table reports new values**: when a field value isn't in the table, the post keeps the English and Lei is alerted to add it.
-- **Title-suffix parsing**: Hillz titles are inconsistent ("|DUAL MOTOR", "| No Accidents"), so suffix parsing is one shared function; "no accidents" matches `no\s*accidents?|accident[\s-]*free`, used by both the official post and the AI draft.
+- **Title-suffix parsing**: one shared function used by the official post and the AI draft. M0.5 found four no-accident wordings: NO ACCIDENT (7 cars), No Accidents, No Accident, and No Reported Accidents. Match with `no\s*(reported\s*)?accidents?|accident[\s-]*free`. **Copy the dealership's wording verbatim; never normalize it to "No Accidents"** — "No Reported Accidents" is a weaker claim, and rewriting it would overstate it.
 - **"No Accidents" rule (dealership requirement)**: cars with no accidents say "No Accidents"; cars with accidents say nothing about accidents. Write it **only when the dealership data explicitly marks it** (currently the title suffix). **Never infer "no accidents" from the absence of accident information.** When in doubt, leave it out.
 - **Compliance footer**: price line (see 7.4), stock #, VIN, dealership name, Dealer #, address.
 - **Contact details by platform, always steering to text** (the user's spoken English is not fluent; a fluent colleague helps once customers come in): Marketplace and Kijiji versions list "Text/WhatsApp: <user's phone> · Call: <colleague name> <colleague phone>"; the Xiaohongshu version omits phone, WeChat and QR codes (Xiaohongshu treats these as off-platform solicitation) and says "DM for details". Wording lives in config `contact_cta`.
@@ -199,12 +199,12 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 - **Default (`price_style: all_in`)**: `$47,694 (incl. $699 doc fee) + tax & licensing`; Chinese `$47,694（含 $699 doc fee）+ 税和牌照费`. That is, the website price plus the doc fee as one total, stating that it includes the fee.
 - Why: VSA's April 2026 bulletin says the advertised price must be the total price and **any additional fees must be included in the advertised price** ([VSA Industry Bulletin, 2026-04-21](https://vsabc.ca/salespeople/salesperson-resources/bulletins-alerts/vsa-industry-bulletin-april-21-2026/)). VSA's consumer self-help pages do list "price plus a document fee" as an acceptable form ([VSA My Self-Help: Dealer fees must show up in the total price](https://www.myselfhelp.vsabc.ca/sites/default/files/2022-09/42_Support%2042_Dealer%20fees%20must%20show%20up%20in%20the%20total%20price%20of%20the%20vehicle.pdf)), but following the newer, stricter bulletin is safer. Matching the dealership's website is no defence, since the website may not comply either.
 - `price_style: plus_fees` ("$46,995 + $699 doc fee + tax & licensing") stays available as a config option. **The user should confirm which form with her manager once.**
-- **Read the doc fee from the detail-page description** and alert Lei if it differs from config, so posts don't show a stale fee after a change.
+- **Read the doc fee from the description** and alert Lei if it differs from config, so posts don't show a stale fee after a change.
 - **Every price shown uses the fee-inclusive total**: the Chinese title's price band, the "still available?" reply, site cards and vehicle pages, and category thresholds. A $9,999 car totals $10,698 and is not "Under $10k".
 - **Price-on-request cars**: no price line. VSA's total-price rule applies only when a price is shown.
-- **Cash vs finance price**: if the dealership's cash and finance prices differ, ads must show the higher one, or both. M1 must check whether `sell_price` is a discounted finance price (some Hillz dealers show one).
+- **Cash vs finance price**: if the dealership's cash and finance prices differ, ads must show the higher one, or both. M0.5 confirmed Motor One has no finance price (`special_price` all 0, `cash_price` all null), so `sell_price` is the only price. Code still checks: if either field ever becomes non-zero, alert Lei.
 - **EV rebates**: never subtract government rebates from the price on Electric pages. If a rebate is mentioned, show it on a separate line ("You may qualify for…") without changing the total.
-- **The doc-fee pattern is per-dealer config**: Motor One writes `Doc Fee: $699`, Newmate writes `documentation fee`; the regex lives in config and changes with the dealership.
+- **The doc-fee pattern is per-dealer config**: Motor One mostly writes `Doc Fee: $699` but 2 cars say `$699 documentation fee`, so both forms are needed; Newmate writes `documentation fee`. The regex lives in config and changes with the dealership.
 
 ### 7.5 Codex: AI reference draft (M2.5, optional)
 
@@ -255,7 +255,7 @@ Every reply comes in Chinese and English, and **each English reply shows its Chi
 - Posts and replies sit in `white-space: pre-wrap` blocks so long-press copy keeps line breaks; font ≥ 16px.
 - Photos as attachments, named `<stock#>_<n>.jpg`. New and price-drop vehicles get the first 9 (a Xiaohongshu 3×3 grid); daily picks get the first 3; long edge 1280px. **Total attachments ≤ 17MB** (~23MB after base64, under Gmail's 25MB); overflow vehicles get only the cover photo, with a note that the rest follow tomorrow.
 - **Photo cache keyed by VIN (or `id`) plus a hash of the image URL**, not stock #, so a renumbered car never gets the wrong photos.
-- **Re-fetch every in-stock car's detail page daily** (~50 requests at 1–2 s apart, about a minute) rather than trusting a cache. If the dealership removes "| No Accidents" from a title, the next day's post follows.
+- **Facts are re-read from the listing daily** (one request) rather than cached; if the dealership removes "| No Accidents" from a title, the next day's post follows. Detail pages are fetched only for photos — new cars and cars missing cached photos.
 - `--dry-run` writes `data/preview.html`, sends nothing, and commits no diff.
 
 ### 7.8 Reply-assistant GPT (no code)
@@ -353,10 +353,15 @@ dealer:
   address: "128-8571 Alexandra Rd, Richmond, BC V6X 1C3"
   dl_number: "41711"           # Dealer # the dealership publishes on its own website
   doc_fee: 699                 # checked against the detail-page description each run; alert on mismatch
-  doc_fee_regex: "Doc Fee:\\s*\\$([\\d,]+)"   # per dealer; Newmate writes "documentation fee"
-  hours:                       # per the dealership website
+  doc_fee_regex: "Doc Fee:\\s*\\$([\\d,]+)|\\$([\\d,]+)\\s*documentation fee"   # per dealer; Motor One uses both forms
+  hours_from_data: true        # read dealerData.timeWork; fall back to the values below
+  hours:
     mon_sat: "10:00–18:00"
     sun: "11:00–17:00"
+  boilerplate:                 # description boilerplate phrases, matched after normalization (complete after M0.5)
+    - "at motorone auto sales we strive to make great offers"
+    - "multi point inspection"
+    - "dealer 41711 doc fee 699"
   price_style: all_in          # all_in: $47,694 (incl. $699 doc fee); plus_fees: $46,995 + $699 doc fee. Manager to confirm
 salesperson:
   name_zh: "<Chinese name>"
@@ -378,7 +383,7 @@ fields:
   min_valid_price: 500
   max_valid_price: 500000
   title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # strip shared boilerplate before scanning
-  no_accident_suffix_regex: "no\\s*accidents?|accident[\\s-]*free"
+  no_accident_suffix_regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"   # copy the matched text verbatim
 email:
   to: ["<Lei's email>"]        # add the user after M4
   alert_to: ["<Lei's email>"]
@@ -404,7 +409,7 @@ site:                          # M3.5 bilingual inventory site
     - {zh: "一万以下代步车", en: "Under $10k", max_total: 10000}
     - {zh: "家用 SUV 和七座", en: "Family SUVs & 7-Seaters", body_types: [SUV], min_seats: 7}
     - {zh: "电车", en: "Electric", fuel_types: [Electric]}
-    - {zh: "豪华车", en: "Luxury", makes: [Mercedes Benz, BMW, Audi, Lexus, Porsche, Land Rover, Tesla], min_total: 50000}
+    - {zh: "豪华车", en: "Luxury", makes: [Mercedes-Benz, BMW, Audi, Lexus, Porsche, Land Rover, Tesla], min_total: 50000}   # normalize make before comparing
 heartbeat_url: "<healthchecks.io ping URL>"
 codex:                         # M2.5
   model: "<pinned model name>"
@@ -469,12 +474,14 @@ schedule_tz: America/Vancouver
 - [ ] (When the site is enabled) Site on `*.pages.dev` or a custom domain (decide before links go into posts)
 - [ ] Does the dealership have an internal inventory system (reachable only on its network)? If so, does it hold data the website lacks (e.g. sold status), and may salespeople export it? This tool uses only the public website and never connects to internal systems without the dealership's explicit permission
 - [ ] Must ads mention prior use (rental, taxi, police) or out-of-province history? (ask the manager)
-- [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
+- [x] Is `sell_price` a cash price or a discounted finance price? M0.5: there is no finance price
+- [ ] **Tell the manager**: the 2016 smart Fortwo's title status is Rebuilt; the dealership's website doesn't show it, but our posts will
+- [ ] Whether to post the motorcycle in stock (currently treated as general)
 
-## 14. Review focus (round 6)
+## 14. Review focus (round 7)
 
-1. The revised `docs/drafts/claims.yaml` (colour, condition, new-energy entries).
-2. Once M0.5 is done, adjust the field names in section 5 and 7.3 accordingly.
+1. With section 5 rewritten from the M0.5 results, do the rules in 7.1–7.4 still disagree with the real data anywhere?
+2. Title parsing (7.3): is the rule for the 17 cars whose `model` carries year, make and suffix reliable?
 
 ## 15. Review log
 
@@ -534,5 +541,14 @@ schedule_tz: America/Vancouver
 - Colour pattern now generated from the mapping table's zh colour values, covering names that end in the colour character such as 珍珠白 / 宝石蓝 (7.5; `claims.yaml` lists common names in the meantime).
 - Actual fuel-type values added to the M0.5 checks; the ev entry's now-useless exceptions removed.
 - The prototype becomes `tests/test_claims.py` at M2.5.
+
+**M0.5 data checks (Claude Code, 2026-12-17)** — written in:
+
+- Section 5 rewritten from the results: facts now come from the listing's `vehiclesData3`, detail pages only for photos; slugs from `fullIds[].slug`; `/cars/sold` returns 500, so no sold evidence for now; no finance price.
+- `more_option` declared a forbidden field (it would print "Accident Free" on every car).
+- Price on request uses the `call_for_price` flag; mileage unit from `odometer_type`; title parsing covers `model` carrying year, make and suffix; the four no-accident wordings copied verbatim; field normalization (make, 4X4, transmission conflicts, fuel); motorcycles get only general lead-ins (7.1, 7.3).
+- Description boilerplate removed via a per-dealer phrase list after normalization; description text never used (a wrong-colour example was found) (7.3).
+- Doc-fee regex covers both forms; hours can come from data (7.4, section 9).
+- New to-dos: tell the manager the Rebuilt car will be stated; whether to post the motorcycle (section 13).
 
 **Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.

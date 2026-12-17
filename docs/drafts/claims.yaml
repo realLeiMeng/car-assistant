@@ -19,10 +19,12 @@ accident:
   # 车行没有明确标注无事故时：命中 topic 就整版隐藏
   # Without an explicit No Accidents mark: any topic hit suppresses the whole draft
   topic: "事故|碰撞|撞|剐|蹭|刮|出险|理赔|icbc|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|\\baccident|\\bcollision|\\bdamage|carfax|\\bhistory\\b|\\bclean\\b|\\bclaims?\\b|\\brebuilt\\b|\\bsalvage\\b"
-  marked_by: {field: title_suffix, regex: "no\\s*accidents?|accident[\\s-]*free"}   # 与 7.3 共用同一个函数 / same function as 7.3
+  marked_by: {field: title_suffix, regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"}   # 与 7.3 共用同一个函数 / same function as 7.3
   # 有标注时只放行下面这些措辞；topic 的其他命中仍标红，但不整版隐藏
   # When marked, only this wording is unlocked; other topic hits are still highlighted, without suppressing the draft
-  unlocked_wording: "无事故|\\bno accidents?\\b|\\baccident[\\s-]*free\\b"
+  # 只放行和车行原文一致的措辞：车行写 No Reported Accidents 时，"无事故"不放行，只放行"无报告事故"
+  # Only wording matching the dealership's own phrase is unlocked: if it says No Reported Accidents, 无事故 stays highlighted; only 无报告事故 is unlocked
+  unlocked_wording: "无事故|无报告事故|\\bno (reported )?accidents?\\b|\\baccident[\\s-]*free\\b"
 
 claims:
   # ---- 数字、年份、颜色 / numbers, years, colours ----
@@ -37,7 +39,7 @@ claims:
      backed_by: {field: exterior_colour, via: mapping}, except: ["网红"]}
 
   # ---- 由数据支持的配置 / specs data can back ----
-  - {name: awd, pattern: "四驱|全驱|\\bawd\\b|\\b4wd\\b|\\b4x4\\b", backed_by: {field: drivetrain, values: [AWD, 4WD]}}
+  - {name: awd, pattern: "四驱|全驱|\\bawd\\b|\\b4wd\\b|\\b4x4\\b", backed_by: {field: drivetrain, values: [AWD, 4WD, 4X4]}}
   - {name: seven_seats, pattern: "七座|7座|三排|\\b7[- ]?seat|\\bseven[- ]seat|third row", backed_by: {field: seats, min: 7}}
   - {name: nev, pattern: "新能源", backed_by: {field: fuel_type, values: [Electric, Plug-in Hybrid]}}
   - {name: ev, pattern: "电车|纯电|\\bev\\b|\\belectric\\b", backed_by: {field: fuel_type, values: [Electric]}}
