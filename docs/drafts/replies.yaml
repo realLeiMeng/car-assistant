@@ -25,7 +25,7 @@
 #   {stock_no}     库存编号 / stock #
 #   {detail_url}   车行网站上这台车的页面 / the car's page on the dealership website
 #   {carfax_url}   Carfax 链接（可选 / optional）
-#   {finance_url}  车行的贷款申请页（config；见文末问题 1）
+#   {finance_url}  车行的贷款申请页（config；Lei 待确认，见文末问题 1）
 #   {dealer_name}  Motor One Auto Sales
 #   {address}      128-8571 Alexandra Rd, Richmond, BC V6X 1C3
 #   {hours_zh} / {hours_en}   营业时间（dealerData.timeWork，或 config 的 hours）
@@ -151,10 +151,9 @@ general:
     zh: |-
       地址：{address}（{dealer_name}），店门口可以停车。
     en: |-
-      We are at {dealer_name}, {address}.
+      We are at {dealer_name}, {address}. You can park right outside.
     en_meaning: |-
-      我们在 {dealer_name}，地址 ……
-    # ⚠ "店门口可以停车" 待 Lei 确认；不确定就删掉。Parking line unconfirmed — delete if unsure.
+      我们在 {dealer_name}，地址 ……。店门口可以停车。
 
   test_drive:
     zh: |-
@@ -186,6 +185,6 @@ general:
 #    请在网站上点一下，把申请页地址填进 config（dealer.finance_url）。没填就用 finance.fallback。
 #    The FINANCING menu has no href in the saved page. Please find the application URL and put it in
 #    config (dealer.finance_url); until then finance uses its fallback.
-# 2. "店门口可以停车" 是否属实？Is there parking at the door?
-# 3. 价格 on request 的车，available 回复里 {price_line} 是 "价格请咨询"，读起来是否自然？
+#    Lei 2026-12-17：明天确认。Lei will confirm on 2026-12-18.
+# 2. 价格 on request 的车，available 回复里 {price_line} 是 "价格请咨询"，读起来是否自然？
 #    For price-on-request cars, does "{price_line}" = "Please ask for the price" read naturally in `available`?

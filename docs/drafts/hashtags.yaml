@@ -84,6 +84,9 @@ derived:
   - {tag: "#皮卡", when: {field: body, values: [Pickup Truck]}}
   # ⚠ 只认车行明确写的 No Accident(s) / Accident Free；"No Reported Accidents" 不加 #无事故（那是更弱的说法）。
   # ⚠ Only for an explicit No Accident(s) / Accident Free suffix; "No Reported Accidents" does NOT get #无事故.
+  # 车行后缀明确写了 One Owner 才加（Lei 2026-12-17 确认，和 #无事故 同一原则：照搬车行自己的说法）。
+  # Only when the suffix explicitly says One Owner (confirmed by Lei 2026-12-17; same principle as #无事故).
+  - {tag: "#一手车", when: {field: title_suffix, regex: "\\bone\\s*owner\\b"}}
   - {tag: "#无事故", when: {field: title_suffix, regex: "no\\s*accidents?\\b|accident[\\s-]*free"}, not_regex: "no\\s*reported"}
 
 # ---------------------------------------------------------------- never
@@ -91,7 +94,6 @@ derived:
 # Never whitelisted: condition claims the data can't back, absolute terms, price talk. Code refuses them.
 never:
   - "#低里程"
-  - "#一手车"
   - "#准新车"
   - "#车况好"
   - "#无泡水"
@@ -102,10 +104,3 @@ never:
   - "#特价"
   - "#零首付"
   - "#无信用贷款"
-
-# ---------------------------------------------------------------- question for Lei
-# 车行后缀写了 ONE OWNER 的 8 台车和写了 Low Mileage 的 3 台车：提案 7.3 不允许 #一手车 / #低里程，
-# 因为结构化数据无法支持。但 #无事故 可以凭车行后缀加。要不要同样凭后缀加 #一手车？目前按提案，不加。
-# 8 cars say ONE OWNER and 3 say Low Mileage in the dealership's suffix. Proposal 7.3 keeps #一手车 /
-# #低里程 off the whitelist since structured data can't back them, yet #无事故 is allowed on the
-# strength of the suffix. Should #一手车 follow the same rule? For now, per the proposal, no.
