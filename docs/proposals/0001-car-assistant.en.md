@@ -10,7 +10,7 @@
 
 A Python tool runs every morning at 07:00. It scrapes the dealership's website inventory, diffs it against yesterday, and generates bilingual (Chinese/English) listing posts and canned replies. It sends everything in one email to a used-car salesperson (the "user"). All the user does is read the email, copy, and post.
 
-Phase 1 covers only the inventory → posts → email pipeline. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
+Phase 1 covers only the inventory → posts → email pipeline. Phase 1.5 adds a bilingual (Chinese/English) inventory site, regenerated daily: posts pull customers in, the site catches them. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
 
 ## 2. Background and motivation
 
@@ -172,6 +172,39 @@ Every reply comes in Chinese and English, and **each English reply shows its Chi
 
 For messages the canned replies don't cover, a custom GPT on the user's ChatGPT subscription first explains in Chinese what the customer is asking, then drafts a reply in the customer's language (English drafts include the Chinese meaning). It can also turn the user's Chinese into polished English. Hard rules: vehicle facts only from the email block the user pastes in; if a customer asks about accidents and the block doesn't say "No Accidents", reply only "happy to show you the Carfax report" or "let me confirm" — never "no"; if unknown, reply "let me confirm that for you"; no commitments on price, rates or condition; hand complaints to the manager. Web browsing is off.
 
+### 7.7 Bilingual inventory site (Phase 1.5)
+
+The dealership's website is English-only, which is hard going for Chinese-speaking customers; English-speaking customers also benefit from one page that shows every car and leads straight to the user. After each daily run, the same data and templates generate a **Chinese/English** static site hosted on GitHub Pages.
+
+**Purpose**: if the car in a post is sold by another salesperson, a customer who clicks through still sees the rest of the inventory instead of a dead end. The user can attach the link to posts and DM replies: "the rest of our cars are here".
+
+**Positioning**: it is the user's personal inventory page, e.g. "<Name>'s Picks at Motor One" — **never a copy of the dealership website, and never something that could be mistaken for it**. Every page footer states Motor One Auto Sales, Dealer # 41711 and the address. Photos come from the dealership's website, so the user should mention it to her manager before launch.
+
+**Bilingual**: one set of Chinese pages and one of English pages, under `/zh/` and `/en/`; a toggle on each page switches language and stays on the same car or category. The home page redirects by browser language, defaulting to Chinese. English category names, field labels and button text are written and reviewed once by Lei in the templates — no runtime translation. Xiaohongshu and Chinese DMs get `/zh/` links; Marketplace, Kijiji and English DMs get `/en/` links.
+
+**Page structure**:
+
+- Home: cards for every in-stock vehicle (cover photo, title, price line, mileage), newest first.
+- Category pages, grouped by *who is buying*, assigned automatically from data fields; a car may fall into several:
+    - Under $10k (`sell_price` < 10,000): international students, newcomers
+    - Family SUVs & 7-seaters (body type SUV, or seats ≥ 7): families with kids
+    - Electric (fuel type Electric)
+    - Luxury (make in a configured luxury list, or price ≥ a configured threshold)
+    - Category names, rules and thresholds live in config, not code.
+- Vehicle page: photos (linked straight to the original hillzcdn.ca URLs, not copied into the repo), fact block, price line, Carfax link, contact details.
+- **Sold vehicles keep their page**: marked "Sold", with 3 in-stock vehicles of the same category and similar price recommended below, so customers arriving from old posts can keep browsing. Sold pages are removed after 30 days (configurable).
+
+**Same rules as the posts** (same code, not a second implementation):
+
+- Facts come only from code; the site contains no Codex output.
+- Price line "$X + $699 doc fee + tax & licensing"; Dealer #, stock # and VIN shown.
+- "No Accidents" only where the dealership explicitly marks it.
+- Contact: text/WhatsApp to the user, calls to the colleague (per `contact_cta`).
+
+**Where links go**: Marketplace and Kijiji posts and canned replies include the vehicle-page link. Xiaohongshu posts carry no external links (counted as off-platform solicitation); send the link when the customer DMs.
+
+**Hosting**: a separate public repo (or a `gh-pages` branch), pushed automatically after each run. A custom domain can be added later. The site holds only inventory data the dealership already publishes — no customer data.
+
 ## 8. Milestones
 
 | Milestone | Scope | Acceptance |
@@ -180,6 +213,7 @@ For messages the canned replies don't cover, a custom GPT on the user's ChatGPT 
 | M1 Scrape & diff (~1–1.5 h) | Parsing, SQLite, diff, `--bootstrap`, polite scraping (UA, ≥ 1 s spacing, 3 retries) | Two runs → second shows 0 changes; delete a row → shows as new; raise a price → shows as price drop |
 | M2 Details & posts (~1.5 h) | Details, photos, title formula, Codex lead-ins, fact block, compliance check, canned replies, template fallback | Facts checked line by line on 3 real vehicles; forced Codex failure still sends email |
 | M3 Daily email (~1 h) | Template, posting schedule, daily picks, attachment cap | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll |
+| M3.5 Bilingual inventory site (~0.5–1 day, after M3 is stable) | Home, category, vehicle and sold-with-recommendations pages in zh and en; generated with the daily email and pushed to GitHub Pages | Chinese and English home and category pages open on a phone, and the language toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold" plus 3 similar cars; footer shows Motor One, Dealer # and address |
 | M4 Scheduling & alerts (~30 min) | systemd timer, flock, exception alerts, sanity checks, log rotation | Wrong domain → only Lei gets an alert; after 3 clean days, add the user as recipient |
 | M5 Phase 2 | Google Sheets customer list (service-account access, never "publish to web"), follow-up reminders, needs-to-inventory matching, 7-day renewal reminders | User adds a row on her phone; that customer appears in the next day's email |
 
@@ -199,8 +233,10 @@ car-assistant/
 │   ├── writer.py          # codex exec, JSON parsing, output filter, template fallback
 │   ├── compliance.py      # title, fact block, compliance footer, pre-send checks
 │   ├── mailer.py          # Jinja2 + SMTP
+│   ├── site.py            # build and push the bilingual inventory site (M3.5)
 │   └── alert.py           # alerts
 ├── prompts/posts.md
+├── templates/site/       # site templates: home, category, vehicle pages, zh and en (M3.5)
 ├── templates/daily.html
 ├── templates/replies.yaml # canned replies (zh + en + Chinese gloss), human-reviewed
 ├── data/                  # car.db, image cache, logs; not in git
@@ -239,6 +275,18 @@ posts:
   daily_picks: 3
   max_attach_mb: 20
   languages: [zh, en]
+site:                          # M3.5 bilingual inventory site
+  title:
+    zh: "<姓名>的精选车源"
+    en: "<English name>'s Picks at Motor One"
+  repo: "realLeiMeng/<site-repo>"
+  base_url: "https://<user>.github.io/<site-repo>/"   # custom domain later
+  sold_keep_days: 30
+  categories:
+    - {zh: "一万以下代步车", en: "Under $10k", max_price: 10000}
+    - {zh: "家用 SUV 和七座", en: "Family SUVs & 7-Seaters", body_types: [SUV], min_seats: 7}
+    - {zh: "电车", en: "Electric", fuel_types: [Electric]}
+    - {zh: "豪华车", en: "Luxury", makes: [Mercedes Benz, BMW, Audi, Lexus, Porsche, Land Rover, Tesla], min_price: 50000}
 schedule_tz: America/Vancouver
 ```
 
@@ -246,6 +294,7 @@ schedule_tz: America/Vancouver
 
 - BC's Vehicle Sales Authority (VSA): dealers are responsible for ads staff post on social media; any ad showing a price must show the total including all dealer fees; every ad must clearly include dealer numbers, stock numbers or VIN. Source: [VSA Industry Bulletin, 2022-08-31](https://vsabc.ca/salespeople/salesperson-resources/bulletins-alerts/vsa-industry-bulletin-august-31-2022/).
 - Price style decided: use the website price, with the price line written as "$46,995 + $699 doc fee + tax & licensing" — matching the website and stating the doc fee explicitly.
+- The bilingual inventory site is advertising too and follows all of the above; it is positioned as the user's personal page, names the dealership and Dealer #, and does not pass itself off as the dealership website.
 - This section is not legal advice.
 
 ## 11. Risks and mitigations
@@ -259,6 +308,8 @@ schedule_tz: America/Vancouver
 | Website data-entry errors | Post doesn't match the car | Dealership's responsibility; include detail and Carfax links; (optional) cross-check year/make via VIN decoding |
 | Email lands in spam | User misses it | Mark first email "not spam"; add sender to contacts |
 | VM down | No email that day | User tells Lei; add external heartbeat monitoring later |
+| Site goes stale (a daily run fails) | Sold cars still listed | "Updated <date>" banner at the top; alert Lei if not updated for 2 days |
+| Dealership objects to photo use or a personal page | Site must change or come down | Mention it to the manager before launch; name the dealership clearly; never imitate its website |
 
 ## 12. Alternatives rejected
 
@@ -268,7 +319,7 @@ schedule_tz: America/Vancouver
 | Playwright for all scraping | Data is already server-rendered |
 | LLM writes the whole post | Exactly what failed for the dealership before |
 | Bot posts and answers DMs | Ban risk on the user's personal accounts; removes the human check |
-| Telegram bot or web dashboard | Another thing for the user to learn; email needs no learning |
+| Telegram bot or web dashboard | Another thing for the user to learn; email needs no learning (the M3.5 site is for customers; the user never operates it) |
 | Publish Google Sheet as CSV | Exposes customer phone numbers publicly |
 
 ## 13. Open questions
@@ -276,6 +327,8 @@ schedule_tz: America/Vancouver
 - [ ] The user's receiving email address and phone mail app
 - [ ] Whether to also post to WeChat Moments (would need a shorter format)
 - [ ] Whether the call-handling colleague agrees to list their number, and how commission is split on deals that come in by phone (agree up front)
+- [ ] Whether the manager is fine with a personal inventory page using the dealership's photos
+- [ ] Site title and whether to buy a custom domain later
 
 ## 14. Review focus
 
@@ -289,3 +342,4 @@ Claude Code, please concentrate on the following and point out problems or bette
 6. **Secrets and data**: storage of the ChatGPT credentials, Gmail app password, and (Phase 2) customer phone numbers.
 7. **Milestone split and estimates**: is M0–M3 tonight realistic, and is the dependency order right?
 8. **Unverified items in section 5**: the fastest way to check each one.
+9. **Bilingual inventory site (7.7)**: are the fields the category rules need (seats, fuel type, body type) available in the data; same repo as the main program or separate; GitHub Pages deployment (direct push or Actions).
