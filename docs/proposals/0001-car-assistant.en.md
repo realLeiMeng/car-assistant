@@ -10,7 +10,7 @@
 
 A Python tool runs every morning at 07:00. It scrapes the dealership's website inventory, diffs it against the previous run, and generates bilingual (Chinese/English) listing posts and canned replies. It sends everything in one email to a used-car salesperson (the "user"). All the user does is read the email, copy, and post.
 
-Phase 1 covers only the inventory → posts → email pipeline. **The copy-ready post contains no LLM text**: code fills in the facts, and lead-in sentences rotate through a human-reviewed library. Codex separately writes a labelled "AI reference draft" shown below the official post, for the user to draw on (7.5). Phase 1.5 adds a bilingual inventory site, regenerated daily: posts pull customers in, the site catches them. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
+Phase 1 covers only the inventory → posts → email pipeline. **The copy-ready post contains no LLM text**: code fills in the facts, and lead-in sentences rotate through a human-reviewed library. Codex separately writes a labelled "AI reference draft" shown below the official post, for the user to draw on (7.5). The bilingual inventory site (7.9) is **deferred as a TODO**: the user doesn't need it for now, and the design stays in this document. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
 
 ## 2. Background and motivation
 
@@ -107,8 +107,8 @@ systemd timer 07:00 America/Vancouver (Persistent=true)
   → completeness and compliance checks ──fail──→ car left out of the email; alert Lei
   → write this run's observations (prices, last-seen, etc.)
   → send daily email to the user → on success, commit the "reported to user" state and the "sent for date X" record in one transaction
-  → (M3.5) build and deploy the bilingual site (independent of the email: if SMTP fails, sold cars still come off the site)
-  → ping the external heartbeat only if both email and site succeeded
+  → (TODO, deferred) build and deploy the bilingual site (independent of the email)
+  → ping the external heartbeat when the email succeeds (both email and site, once the site is enabled)
 any failure → alert email to Lei only; missed heartbeat → the heartbeat service notifies Lei separately
 ```
 
@@ -236,7 +236,10 @@ For messages the canned replies don't cover, a custom GPT on the user's ChatGPT 
 
 **This is the only place in the design where an LLM writes freely and no code can enforce the rules — the closest thing to the dealership's earlier AI failure.** The rules live only in the GPT's instructions. The user must read every draft before sending and should prefer canned replies (see section 11).
 
-### 7.9 Bilingual inventory site (Phase 1.5)
+### 7.9 Bilingual inventory site (TODO, deferred)
+
+> **Status**: the user doesn't need it for now, so this section is not in the current milestones. The design is kept for later; before enabling it, revisit the site-related items in section 13.
+
 
 The dealership's website is English-only, which is hard going for Chinese-speaking customers; English-speaking customers also benefit from one page that shows every car and leads straight to the user. After each daily run, the same data and templates generate a **Chinese/English** static site.
 
@@ -281,7 +284,7 @@ The dealership's website is English-only, which is hard going for Chinese-speaki
 | M2 Details & posts (~2 h, after Lei prepares the mapping table, hashtag whitelist and `replies.yaml`) | Daily detail re-fetch, photo cache, mapping table (new-value alerts), sentence library (with test), hashtag whitelist, category priority, title formula, required/optional fields, empty-value checks, price line (totals everywhere), doc-fee check, canned replies | Facts checked line by line on 3 real cars; set a required field to an empty string → car left out and Lei alerted; set an optional field to null → that line disappears cleanly |
 | M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
 | M3 Daily email (~1 h) | Template, posting schedule, daily picks, 17MB attachment cap, "sent for date" record | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll; same-day rerun sends no second email |
-| M3.5 Bilingual inventory site (~0.5–1 day, after M3 is stable; choose the domain first) | Home, category, vehicle and sold-with-recommendations pages (own cover thumbnails); deployed daily to Cloudflare Pages with wrangler, independent of the email; periodic pruning of old deployments | Chinese and English home and category pages open on a phone, and the toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold", its cover image, and 3 similar cars; footer shows Motor One, Dealer # and address |
+| ~~M3.5 Bilingual inventory site~~ (TODO, deferred; ~0.5–1 day when enabled; choose the domain first) | Home, category, vehicle and sold-with-recommendations pages (own cover thumbnails); deployed daily to Cloudflare Pages with wrangler, independent of the email; periodic pruning of old deployments | Chinese and English home and category pages open on a phone, and the toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold", its cover image, and 3 similar cars; footer shows Motor One, Dealer # and address |
 | M4 Scheduling & alerts (~1 h) | systemd timer (`OnCalendar=*-*-* 07:00 America/Vancouver`, `Persistent=true`), flock, exception alerts, external heartbeat, log rotation | Wrong domain → only Lei gets an alert; VM stopped for a day → heartbeat service notifies Lei; after 3 clean days, add the user as recipient |
 | M5 Phase 2 | Google Sheets customer list (service-account access, key outside the repo, never "publish to web"), follow-up reminders, needs-to-inventory matching, 7-day renewal reminders | User adds a row on her phone; that customer appears in the next day's email |
 
@@ -424,16 +427,16 @@ schedule_tz: America/Vancouver
 - [ ] The user's receiving email address and phone mail app
 - [ ] Whether to also post to WeChat Moments (would need a shorter format)
 - [ ] Whether the call-handling colleague agrees to list their number, and how commission is split on deals that come in by phone (agree up front)
-- [ ] Whether the manager is fine with a personal inventory page using the dealership's photos
-- [ ] Site title and whether to buy a custom domain later
+- [ ] (When the site is enabled) Whether the manager is fine with a personal inventory page using the dealership's photos
+- [ ] (When the site is enabled) Site title and whether to buy a custom domain later
 - [ ] Phase 2: whether the dealership has rules about salespeople keeping customer information personally
 - [ ] Whether OpenAI's terms allow unattended Codex use on a personal ChatGPT subscription (settle before M2.5)
-- [ ] Site on `*.pages.dev` or a custom domain (decide before links go into posts)
+- [ ] (When the site is enabled) Site on `*.pages.dev` or a custom domain (decide before links go into posts)
 - [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
 
 ## 14. Review focus (round 3)
 
-1. **Write model in 7.2**: with observations separated from reported state, does every failure combination (abnormal run, SMTP failure, crash after send, site deploy failure) behave as intended?
+1. **Write model in 7.2**: with observations separated from reported state, does every failure combination (abnormal run, SMTP failure, crash after send) behave as intended? (The site is deferred, so skip deploy failures this round.)
 2. **Sudden-drop acceptance**: could "2 agreeing lower counts" wrongly accept a persistent scraping fault?
 3. **Required vs optional fields**: is the split sensible, and is the title-status special case enough?
 4. **With AI drafts in Chinese only**, any obvious gaps left in `claims.yaml` and the accident-topic regex?
@@ -465,3 +468,5 @@ schedule_tz: America/Vancouver
 - AI drafts in Chinese only; accident-topic red line; extended claim list; Codex self-listed claims; `-m` model pin, sudoers, home dir 750; OpenAI terms moved to section 13; the user's own rewrites stated as unchecked (7.5, section 11).
 - Cloudflare: wrangler deploy, Pages-Edit-only token, pruning old deployments, choosing the domain before posting links (7.9).
 - Tonight's target reset to M0, M0.5 and the M1 core; rare cases moved to M1.5 (section 8).
+
+**Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.
