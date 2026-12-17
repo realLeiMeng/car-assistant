@@ -198,6 +198,7 @@ def make_deliver(cfg: dict, general: dict, smtp_factory=smtplib.SMTP_SSL):
     """deliver(result) for run(): raises on any problem, so nothing is committed."""
     env, warnings = load_env(cfg["paths"]["env"])
     password = os.environ.get("GMAIL_APP_PASSWORD") or env.get("GMAIL_APP_PASSWORD")
+    password = password.replace(" ", "") if password else password   # Google shows it in groups of 4
 
     def deliver(result: RunResult) -> None:
         result.alerts.extend(warnings)
