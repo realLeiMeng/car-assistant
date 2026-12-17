@@ -2,18 +2,20 @@
 # Lead-in sentence library, starter draft (pending Lei's review)
 #
 # 规则 / Rules:
-# - 只讲场景和适合的人，不对车况、配置、油耗、空间做任何说法。
-#   Use cases and audiences only; no claims about condition, features, fuel economy or space.
-# - 不写数字（包括中文数字）、颜色、年份。
-#   No numerals (Chinese numerals included), colours or years.
+# - 只讲场景和适合的人，不对车况、配置、能力、油耗、空间做任何说法。
+#   Use cases and audiences only; no claims about condition, features, capability, fuel economy or space.
+# - 不写数量和规格、颜色、年份。"一家人""第一台车""第一次"这类日常用语里的"一"不算数量（见 allow_idioms）。
+#   No quantities or specs, colours or years. 一 in everyday phrases like 一家人 / 第一台车 / 第一次 is not a quantity (see allow_idioms).
+# - tests/ 里有测试：用 templates/claims.yaml 扫描本文件，allow_idioms 里的词组除外。
+#   A test scans this file against templates/claims.yaml, excluding allow_idioms.
 # - 审过之后复制到 templates/leadins.yaml；以后从 AI 参考文案里挑好句子，审过再补进来。
 #   After review, copy to templates/leadins.yaml; later, add good lines harvested from AI reference drafts after review.
 
 commuter:   # 一万以下代步车 / Under $10k
   - zh: "刚落地温哥华、需要一台车先跑起来的朋友，可以来看看这台。"
     en: "Just landed in Vancouver and need a car to get going? Come take a look."
-  - zh: "上学、上班、买菜，日常代步的实在之选。"
-    en: "A practical pick for school runs, commuting and grocery trips."
+  - zh: "上学、上班、买菜，日常出行可以考虑这台。"
+    en: "Worth considering for school, work and grocery runs."
   - zh: "预算有限也想有自己的车？这台值得一看。"
     en: "On a budget but want your own wheels? This one is worth a look."
   - zh: "留学生和新移民的第一台车，可以从这里开始。"
@@ -26,8 +28,8 @@ commuter:   # 一万以下代步车 / Under $10k
 family:     # 家用 SUV 和七座 / Family SUVs & 7-Seaters
   - zh: "带娃出门、周末采购，一家人用车的选择。"
     en: "For school pickups, weekend shopping and getting the whole family around."
-  - zh: "周末去惠斯勒、去海边，一家人出游可以考虑这台。"
-    en: "Weekend trips to Whistler or the beach? Worth considering for the family."
+  - zh: "周末带家人出去走走，可以考虑这台。"
+    en: "Weekend outings with the family? Worth considering."
   - zh: "家里添了成员、想换一台家用车的朋友，可以来看看。"
     en: "Growing family and thinking about a new family car? Come have a look."
   - zh: "接送孩子上学、上兴趣班，日常家用的选择。"
@@ -78,3 +80,11 @@ general:    # 不属于以上分类时使用 / Fallback when no category fits
     en: "Like it? Book a time and test drive it when you arrive."
   - zh: "这台车的更多信息，私信我就好。"
     en: "Message me for more on this car."
+
+allow_idioms:   # 含"一"但不表示数量的日常用语 / everyday phrases containing 一 that are not quantities
+  - 一家人
+  - 一台
+  - 一下
+  - 一起
+  - 第一台车
+  - 第一次
