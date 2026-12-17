@@ -32,6 +32,17 @@ DEFAULTS: dict = {
         "max_photos": 9,
         "title_selling_points": 2,       # at most this many suffix words in the Chinese title
         "alternatives": 3,               # in-stock suggestions in the "car is gone" reply
+        "daily_picks": 3,
+        "max_photos_pick": 3,
+        "photo_long_edge": 1280,         # resized when Pillow is installed
+        "max_attach_mb": 17,             # ~23MB after base64, under Gmail's 25MB
+    },
+    "email": {
+        "to": [],                        # Lei only until M4's three clean days, then the user too
+        "from": "",                      # the dedicated Gmail address
+        "smtp_host": "smtp.gmail.com",
+        "smtp_port": 465,                # SSL; password from GMAIL_APP_PASSWORD in .env
+        "send_when_no_change": True,
     },
     "site": {
         "category_priority": ["Electric", "Luxury", "Family SUVs & 7-Seaters", "Under $10k", "General"],
@@ -71,6 +82,8 @@ DEFAULTS: dict = {
         "evidence_dir": "data/evidence",
         "photo_dir": "data/photos",
         "templates_dir": "templates",
+        "env": ".env",                   # GMAIL_APP_PASSWORD=...; mode 600, not in git
+        "preview": "data/preview.html",  # written by --dry-run
     },
     "schedule_tz": "America/Vancouver",
 }

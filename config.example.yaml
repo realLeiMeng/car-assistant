@@ -1,5 +1,5 @@
 # Copy to config.yaml (not in git) and adjust. Every key is optional: missing keys use
-# the defaults in car_assistant/config.py. This file holds the M1 and M2 keys; later
+# the defaults in car_assistant/config.py. This file holds the M1–M3 keys; later
 # milestones add the rest of proposal 0001 section 9.
 
 dealer:
@@ -26,6 +26,17 @@ posts:
   max_photos: 9
   title_selling_points: 2
   alternatives: 3              # in-stock suggestions in the "car is gone" reply
+  daily_picks: 3
+  max_photos_pick: 3
+  photo_long_edge: 1280        # resized only when Pillow (python3-pil) is installed
+  max_attach_mb: 17            # ~23MB after base64, under Gmail's 25MB
+
+email:
+  to: ["<Lei's email>"]        # add the user after M4's three clean days
+  from: "<dedicated Gmail address>"
+  smtp_host: smtp.gmail.com
+  smtp_port: 465               # SSL; GMAIL_APP_PASSWORD=... goes in .env (chmod 600)
+  send_when_no_change: true
 
 fetch:
   user_agent: "Mozilla/5.0 (compatible; inventory-check/0.1)"   # generic; no personal details
@@ -49,6 +60,8 @@ paths:
   db: data/car.db
   evidence_dir: data/evidence  # detail pages of delisted cars, saved for inspection
   photo_dir: data/photos       # photo cache, one folder per listing id
-  templates_dir: templates     # mapping, hashtags, replies, lead-ins, claims
+  templates_dir: templates     # mapping, hashtags, replies, lead-ins, claims, email.html.j2
+  env: .env                    # GMAIL_APP_PASSWORD; mode 600; not in git
+  preview: data/preview.html   # written by --dry-run
 
 schedule_tz: America/Vancouver

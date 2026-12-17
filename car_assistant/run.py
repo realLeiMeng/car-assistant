@@ -36,6 +36,10 @@ class RunResult:
     alerts: list[str] = field(default_factory=list)
     held_back: bool = False       # delisted section withheld (sudden drop awaiting acceptance)
     delivered: bool = False
+    picks: list = field(default_factory=list)        # daily picks: (vehicle key, posts.Post)
+    owed: list = field(default_factory=list)         # capped photos from last time: (key, label, stem, [paths])
+    photos_owed: set = field(default_factory=set)    # keys whose photos the email left out (set by deliver)
+    photos_sent: set = field(default_factory=set)    # owed keys fully sent today (set by deliver)
 
 
 class NoBaseline(Exception):
@@ -230,7 +234,7 @@ def pending_events(conn: sqlite3.Connection, min_drop: int) -> list[Event]:
     return sorted(events, key=lambda e: order[e.kind])
 
 
-def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str) -> None:
+def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str, result: RunResult | None = None) -> None:
     for e in events:
         key = e.car["key"]
         if e.kind in (NEW, BACK):
@@ -245,6 +249,13 @@ def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str) -
         leadin = getattr(e.post, "leadin_id", None)
         if leadin:
             conn.execute("UPDATE vehicles SET last_leadin = ? WHERE key = ?", (leadin, key))
+    if result is not None:
+        for key, _ in result.picks:   # rotation advances only with a successful send
+            conn.execute("UPDATE vehicles SET last_picked = ? WHERE key = ?", (local_date, key))
+        for key in result.photos_sent:
+            conn.execute("UPDATE vehicles SET photos_owed = 0 WHERE key = ?", (key,))
+        for key in result.photos_owed:
+            conn.execute("UPDATE vehicles SET photos_owed = 1 WHERE key = ?", (key,))
     conn.execute(
         "INSERT INTO sends (sent_at, local_date, event_count) VALUES (?, ?, ?)", (now_iso, local_date, len(events))
     )
@@ -264,7 +275,8 @@ def run(
     deliver: Callable[[RunResult], None] | None = None,
     verify: bool = True,
     evidence_dir: str | None = None,
-    build: Callable[[sqlite3.Connection, list[Event], str], tuple[list[Event], list[str]]] | None = None,
+    build: Callable[[sqlite3.Connection, RunResult], None] | None = None,
+    force_send: bool = False,
 ) -> RunResult:
     now_iso = _iso(now)
     local_date = now.astimezone(ZoneInfo(cfg["schedule_tz"])).date().isoformat()
@@ -343,18 +355,23 @@ def run(
     events = pending_events(conn, d["min_price_drop"])
     if result.held_back:
         events = [e for e in events if e.kind not in (DELISTED, SOLD)]
-    if build is not None:   # M2: posts and replies; cars failing compliance are left out and stay pending
-        events, build_alerts = build(conn, events, local_date)
-        alerts.extend(build_alerts)
     result.events = events
     if deliver is None:
         return result
+    if not events and not cfg.get("email", {}).get("send_when_no_change", True):
+        return result
+    if store.sent_on(conn, local_date) and not force_send:
+        # Same-day rerun (proposal 7.2): observations are written, nothing is sent, events stay pending.
+        alerts.append(f"an email was already sent for {local_date}; not sending again (use --force-send)")
+        return result
+    if build is not None:   # posts, replies, picks; cars failing compliance are left out and stay pending
+        build(conn, result)
     try:
         deliver(result)
     except Exception as e:  # noqa: BLE001 - any delivery failure leaves events pending
         alerts.append(f"delivery failed, events stay pending for the next run: {e}")
         return result
     with conn:
-        _commit_reported(conn, events, now_iso, local_date)
+        _commit_reported(conn, result.events, now_iso, local_date, result)
     result.delivered = True
     return result

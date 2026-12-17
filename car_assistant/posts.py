@@ -15,7 +15,7 @@ from pathlib import Path
 from . import compliance
 from .fetch import Fetcher
 from .photos import fetch_photos
-from .run import BACK, DELISTED, NEW, NOW_PRICED, PRICE_DROP, SOLD, Event
+from .run import BACK, DELISTED, NEW, NOW_PRICED, PRICE_DROP, SOLD, RunResult
 from .vehicle import Car, Mapper, build_car, load_templates, transmission_kind
 
 POSTED = (NEW, BACK, PRICE_DROP, NOW_PRICED)
@@ -30,11 +30,14 @@ class Post:
     replies: dict                  # name -> {zh, en, en_meaning}
     photos: list[Path] = field(default_factory=list)
     leadin_id: str | None = None
+    label: str = ""                # "2022 Tesla Model Y"
+    stem: str = ""                 # attachment file prefix: stock #, or listing id
 
 
 @dataclass
 class GoneReply:
     reply: dict                    # {zh, en, en_meaning}
+    label: str = ""
 
 
 def _mileage(car: Car, lang: str) -> str:
@@ -252,7 +255,7 @@ class Builder:
             same.sort(key=lambda c: abs((compliance.total(c, self.cfg) or 10**9) - t))
         same = same[: self.cfg["posts"]["alternatives"]]
         if not same:
-            return GoneReply(self._render(entry["fallback"], car))
+            return GoneReply(self._render(entry["fallback"], car), car.label)
         alt = {}
         for lang in ("zh", "en"):
             rows = []
@@ -260,11 +263,28 @@ class Builder:
                 v = self._values(c, lang)
                 rows.append(f"- {c.label} · {v['mileage']} · {v['price_line']} · {v['detail_url']}")
             alt[lang] = {"alternatives": "\n".join(rows)}
-        return GoneReply(self._render(entry, car, alt))
+        return GoneReply(self._render(entry, car, alt), car.label)
 
     # ------------------------------------------------------------ the post
 
-    def post(self, car: Car, last_leadin: str | None, today: date, alerts: list[str], with_photos: bool) -> Post:
+    def cached_photos(self, car: Car) -> list[Path]:
+        folder = Path(self.cfg["paths"]["photo_dir"]) / str(car.listing_id)
+        return sorted(folder.iterdir()) if folder.is_dir() else []
+
+    def photos_for(self, car: Car, refresh: bool, alerts: list[str]) -> list[Path]:
+        """Detail pages are fetched only for photos (7.7): new or relisted cars, or nothing cached."""
+        cached = self.cached_photos(car)
+        if not self.photos or not car.slug or (cached and not refresh):
+            return cached
+        photos, alert = fetch_photos(self.fetcher, self.base + car.slug, car.listing_id,
+                                     self.cfg["dealer"]["image_base"], self.cfg["posts"]["max_photos"],
+                                     self.cfg["paths"]["photo_dir"])
+        if alert:
+            alerts.append(f"{car.label}: {alert}")
+        return photos
+
+    def post(self, car: Car, last_leadin: str | None, today: date, alerts: list[str], with_photos: bool,
+             refresh: bool = False) -> Post:
         category = self.category(car)
         leadin_id, leadin = self.leadin(car, category, last_leadin, today)
 
@@ -275,22 +295,19 @@ class Builder:
         xhs = [self.title_zh(car), "", leadin["zh"], "", *body("zh"), "", *self.footer(car, "zh"),
                self.cfg["contact_cta"]["xhs"], "", " ".join(self.hashtags(car, category))]
         mp = [self.title_en(car), "", leadin["en"], "", *body("en"), "", *self.footer(car, "en"), self.contact_en(alerts)]
-        photos: list[Path] = []
-        if with_photos and self.photos and car.slug:
-            photos, alert = fetch_photos(self.fetcher, self.base + car.slug, car.listing_id,
-                                         self.cfg["dealer"]["image_base"], self.cfg["posts"]["max_photos"],
-                                         self.cfg["paths"]["photo_dir"])
-            if alert:
-                alerts.append(f"{car.label}: {alert}")
-        return Post("\n".join(xhs), "\n".join(mp), self.checklist(car), self.replies(car), photos, leadin_id)
+        photos = self.photos_for(car, refresh, alerts) if with_photos else []
+        return Post("\n".join(xhs), "\n".join(mp), self.checklist(car), self.replies(car), photos, leadin_id,
+                    car.label, car.stock_no or str(car.listing_id))
 
     # ------------------------------------------------------------ run hook
 
-    def __call__(self, conn: sqlite3.Connection, events: list[Event], local_date: str) -> tuple[list[Event], list[str]]:
-        """Attach posts and replies to events. Cars failing compliance are left out (and stay
-        pending, since nothing about them is committed) and Lei is alerted."""
+    def __call__(self, conn: sqlite3.Connection, result: RunResult) -> None:
+        """Attach posts and replies to events, choose daily picks, collect owed photos.
+        Cars failing compliance are left out (and stay pending, since nothing about them is
+        committed) and Lei is alerted."""
         alerts: list[str] = []
-        today = date.fromisoformat(local_date)
+        events = result.events
+        today = date.fromisoformat(result.local_date)
         active_rows = conn.execute(
             "SELECT * FROM vehicles WHERE state = 'active' ORDER BY list_order"
         ).fetchall()
@@ -298,10 +315,12 @@ class Builder:
             [json.loads(r["facts_json"]) for r in active_rows if r["facts_json"]], self.cfg
         )
         in_stock: list[Car] = []
+        rows_by_id: dict[int, sqlite3.Row] = {}
         for r in active_rows:
             c = self.car(r)
             if c and not compliance.problems(c, self.cfg):
                 in_stock.append(c)
+                rows_by_id[c.listing_id] = r
         kept = []
         for e in events:
             car = self.car(e.car)
@@ -314,11 +333,36 @@ class Builder:
                     alerts.append(f"{car.label} (listing {car.listing_id}) left out of the email: {'; '.join(issues)}")
                     continue
                 alerts += car.alerts
-                e.post = self.post(car, e.car.get("last_leadin"), today, alerts, with_photos=True)
+                e.post = self.post(car, e.car.get("last_leadin"), today, alerts, with_photos=True,
+                                   refresh=e.kind in (NEW, BACK))
             elif e.kind in GONE:
                 e.post = self.gone_reply(car, e.kind, in_stock)
             kept.append(e)
+        result.events = kept
+
+        # Photos the attachment cap left out last time (7.7: "the rest follow tomorrow").
+        posted = {e.car["key"] for e in kept}
+        for c in in_stock:
+            r = rows_by_id[c.listing_id]
+            if r["photos_owed"] and r["key"] not in posted:
+                result.owed.append((r["key"], c.label, c.stock_no or str(c.listing_id),
+                                    self.photos_for(c, False, alerts)[1:]))
+
+        # Daily picks: rotate through the longest-in-stock cars; rotation is committed with the send.
+        n = self.cfg["posts"]["daily_picks"]
+        pool = [c for c in in_stock if rows_by_id[c.listing_id]["key"] not in posted]
+        pool.sort(key=lambda c: (
+            rows_by_id[c.listing_id]["last_picked"] or "",          # never picked first, then oldest pick
+            rows_by_id[c.listing_id]["first_seen"],                 # then longest in stock
+            -rows_by_id[c.listing_id]["list_order"],                # the listing shows newest first
+        ))
+        for c in pool[:n]:
+            r = rows_by_id[c.listing_id]
+            post = self.post(c, r["last_leadin"], today, alerts, with_photos=True)
+            post.photos = post.photos[: self.cfg["posts"]["max_photos_pick"]]
+            result.picks.append((r["key"], post))
+
         for kind, value in sorted(self.mapper.unmapped):
             alerts.append(f"mapping: no Chinese for {kind} '{value}'; shown in English, please add it to templates/mapping.yaml")
         self.mapper.unmapped.clear()
-        return kept, list(dict.fromkeys(alerts))
+        result.alerts.extend(dict.fromkeys(alerts))

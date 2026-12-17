@@ -240,6 +240,12 @@ class Templates(PostCase):
                         hits.append((group, line[lang], h))
         self.assertEqual(hits, [])
 
+    @unittest.skipUnless(__import__("car_assistant.claims", fromlist=["HAS_T2S"]).HAS_T2S, "OpenCC not installed")
+    def test_traditional_chinese_claims_are_caught(self):
+        hits = {name for name, _ in scan("車況完美，無事故", self.b.t["claims"])}
+        self.assertIn("condition", hits)
+        self.assertIn("accident", hits)
+
     def test_allow_list_never_hides_the_rest_of_the_line(self):
         t = self.b.t
         self.assertTrue(scan("一家人用车，车况完美", t["claims"], None, t["leadins"]["allow_idioms"]))

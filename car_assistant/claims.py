@@ -2,21 +2,32 @@
 test now, and by the M2.5 AI reference drafts later."""
 from __future__ import annotations
 
+import functools
 import re
+import shutil
+import subprocess
 import unicodedata
 
-try:  # traditional -> simplified; not installed on the VM yet
+try:  # traditional -> simplified: the Python binding if present (pip), else the opencc tool (apt)
     import opencc  # type: ignore
 
-    _T2S = opencc.OpenCC("t2s")
+    _T2S = opencc.OpenCC("t2s").convert
 except Exception:  # noqa: BLE001
     _T2S = None
+    if shutil.which("opencc"):
+        def _T2S(text: str) -> str:  # noqa: N802
+            out = subprocess.run(["opencc", "-c", "t2s.json"], input=text, capture_output=True,
+                                 text=True, timeout=10, check=True).stdout
+            return out[:-1] if out.endswith("\n") and not text.endswith("\n") else out
+
+HAS_T2S = _T2S is not None
 
 
+@functools.lru_cache(maxsize=4096)
 def normalize(text: str) -> str:
     text = unicodedata.normalize("NFKC", text)
     if _T2S is not None:
-        text = _T2S.convert(text)
+        text = _T2S(text)
     return text.lower()
 
 

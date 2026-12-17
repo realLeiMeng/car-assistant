@@ -39,7 +39,9 @@ CREATE TABLE IF NOT EXISTS vehicles (
     reported_price INTEGER,
     reported_state TEXT,
     facts_json TEXT,               -- latest whitelisted listing fields (hillz._facts), for posts
-    last_leadin TEXT               -- lead-in last sent for this car, to avoid back-to-back repeats
+    last_leadin TEXT,              -- lead-in last sent for this car, to avoid back-to-back repeats
+    last_picked TEXT,              -- local date it was last a daily pick (rotation, committed with the send)
+    photos_owed INTEGER NOT NULL DEFAULT 0  -- photos left out by the attachment cap; sent next time
 );
 CREATE INDEX IF NOT EXISTS vehicles_listing_id ON vehicles(listing_id);
 
@@ -67,9 +69,11 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(vehicles)")}
-    for col in ("facts_json", "last_leadin"):   # databases created by M1
+    added = {"facts_json": "TEXT", "last_leadin": "TEXT", "last_picked": "TEXT",
+             "photos_owed": "INTEGER NOT NULL DEFAULT 0"}
+    for col, decl in added.items():   # databases created by earlier milestones
         if col not in cols:
-            conn.execute(f"ALTER TABLE vehicles ADD COLUMN {col} TEXT")
+            conn.execute(f"ALTER TABLE vehicles ADD COLUMN {col} {decl}")
     return conn
 
 
@@ -90,6 +94,11 @@ def log_run(conn: sqlite3.Connection, started_at: str, status: str, car_count: i
         "INSERT INTO runs (started_at, status, car_count, note) VALUES (?, ?, ?, ?)",
         (started_at, status, car_count, note),
     )
+
+
+def sent_on(conn: sqlite3.Connection, local_date: str) -> bool:
+    """The "sent for date X" record (proposal 7.2)."""
+    return conn.execute("SELECT 1 FROM sends WHERE local_date = ?", (local_date,)).fetchone() is not None
 
 
 def get(conn: sqlite3.Connection, key: int) -> sqlite3.Row:

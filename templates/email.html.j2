@@ -1,0 +1,110 @@
+{#- Daily email (proposal 7.7). Styles are inline: Gmail drops many <style> rules.
+    Posts and replies sit in white-space: pre-wrap blocks so long-press copy keeps line breaks;
+    text is at least 16px. Grey small text is for the user only and is not to be copied. -#}
+{%- set body = "font-family:-apple-system,'PingFang SC','Microsoft YaHei',Roboto,Arial,sans-serif;font-size:17px;line-height:1.55;color:#111;" -%}
+{%- set block = "white-space:pre-wrap;word-break:break-word;font-size:16px;line-height:1.6;background:#f6f6f6;border-radius:8px;padding:12px;margin:6px 0 12px;" -%}
+{%- set label = "font-size:16px;font-weight:600;margin:14px 0 2px;color:#333;" -%}
+{%- set grey = "white-space:pre-wrap;font-size:16px;color:#888;margin:2px 0 10px;" -%}
+{%- set h2 = "font-size:21px;margin:28px 0 6px;border-bottom:2px solid #e33;padding-bottom:4px;" -%}
+{%- set car = "font-size:18px;font-weight:700;margin:22px 0 4px;" -%}
+{%- macro reply(r) -%}
+<div style="{{ block }}">{{ r.zh }}</div>
+<div style="{{ block }}">{{ r.en }}</div>
+<div style="{{ grey }}">（英文的意思：{{ r.en_meaning }}）</div>
+{%- endmacro -%}
+{%- macro post_blocks(item, with_replies=true) -%}
+{%- if item.post -%}
+<div style="{{ label }}">小红书（复制下面整段）</div>
+<div style="{{ block }}">{{ item.post.xhs }}</div>
+<div style="{{ label }}">Marketplace / Kijiji（复制下面整段）</div>
+<div style="{{ block }}">{{ item.post.marketplace }}</div>
+<div style="{{ label }}">Marketplace / Kijiji 要填的栏目</div>
+<div style="{{ grey }}">{{ item.post.checklist | join("\n") }}</div>
+{%- endif -%}
+{%- if item.photos -%}
+<div style="{{ grey }}">照片附件：{{ item.photos | first }}{% if item.photos | length > 1 %} 到 {{ item.photos | last }}（{{ item.photos | length }} 张）{% endif %}</div>
+{%- endif -%}
+{%- if item.photo_note -%}<div style="{{ grey }}">{{ item.photo_note }}</div>{%- endif -%}
+{%- if with_replies and item.post -%}
+<div style="{{ label }}">客户常问的回复</div>
+{%- for name, title in [("available", "还在吗？"), ("lower", "能便宜吗？"), ("finance", "能贷款吗？"), ("carfax", "有 Carfax 吗？")] -%}
+<div style="{{ label }}">{{ title }}</div>
+{{ reply(item.post.replies[name]) }}
+{%- endfor -%}
+{%- endif -%}
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ subject }}</title></head>
+<body style="margin:0;padding:0;background:#fff;">
+<div style="{{ body }}max-width:680px;margin:0 auto;padding:12px;">
+
+<div style="font-size:20px;font-weight:700;margin:6px 0 10px;">{{ subject }}</div>
+
+<div style="background:#fff7e6;border-radius:8px;padding:10px 12px;font-size:16px;">
+<b>今天的发帖安排</b><br>
+· 每个时段发 1–2 台车，不要一次全发。<br>
+· 小红书：上班时间把帖子准备好，用创作者平台的定时发布，定在 12:00 和 20:00。<br>
+· Marketplace 和 Kijiji：上班时间直接发。<br>
+· 帖子里的价格已经包含 doc fee，不要自己改价格。
+</div>
+
+{%- if no_changes %}
+<p style="font-size:17px;">今天车行网站没有变化。</p>
+{%- endif %}
+
+{%- for s in sections %}
+<div style="{{ h2 }}">{{ s.title }}（{{ s.cars | length }} 台）</div>
+<div style="{{ grey }}">{{ s.note }}</div>
+{%- for item in s.cars %}
+<div style="{{ car }}">{{ loop.index }}. {{ item.headline }}</div>
+{%- if item.url %}<div style="font-size:16px;"><a href="{{ item.url }}">车行网页</a></div>{% endif %}
+{{ post_blocks(item) }}
+{%- endfor %}
+{%- endfor %}
+
+{%- if owed %}
+<div style="{{ h2 }}">补发的照片</div>
+<div style="{{ grey }}">昨天附件放不下的照片。</div>
+{%- for o in owed %}
+<div style="{{ car }}">{{ o.label }}</div>
+{%- if o.photos %}<div style="{{ grey }}">照片附件：{{ o.photos | first }} 到 {{ o.photos | last }}（{{ o.photos | length }} 张）</div>{% endif %}
+{%- if o.photo_note %}<div style="{{ grey }}">{{ o.photo_note }}</div>{% endif %}
+{%- endfor %}
+{%- endif %}
+
+{%- if picks %}
+<div style="{{ h2 }}">今日推荐（{{ picks | length }} 台）</div>
+<div style="{{ grey }}">在库时间比较长的车，轮流推荐。有空的话可以再发一次。</div>
+{%- for item in picks %}
+<div style="{{ car }}">{{ loop.index }}. {{ item.headline }}</div>
+{{ post_blocks(item) }}
+{%- endfor %}
+{%- endif %}
+
+{%- if gone %}
+<div style="{{ h2 }}">已下架，请删帖（{{ gone | length }} 台）</div>
+<div style="{{ grey }}">车行网站上已经没有这些车了，请把帖子删掉。标"已售"的车有卖出记录；标"已下架"的车不确定是不是卖了，回复客户时不要说"卖了"。</div>
+{%- for g in gone %}
+<div style="{{ car }}">【{{ "已售" if g.sold else "已下架" }}】{{ g.headline }}</div>
+{%- if g.reply %}
+<div style="{{ label }}">客户从旧帖子来问这台车时</div>
+{{ reply(g.reply) }}
+{%- endif %}
+{%- endfor %}
+{%- endif %}
+
+{%- if held_back %}
+<p style="{{ grey }}">今天车行网站上少了很多车，下架名单先不发，等 Lei 确认。</p>
+{%- endif %}
+
+<div style="{{ h2 }}">常用回复</div>
+{%- for name, title in [("hours", "营业时间"), ("address", "地址"), ("test_drive", "预约试驾"), ("trade_in", "置换"), ("call_to_text", "电话转文字")] %}
+<div style="{{ label }}">{{ title }}</div>
+{{ reply(general[name]) }}
+{%- endfor %}
+
+<p style="{{ grey }}">这封邮件由程序自动生成。车的资料都来自车行网站；不确定的地方请问 Lei。</p>
+</div>
+</body>
+</html>
