@@ -10,7 +10,7 @@
 
 A Python tool runs every morning at 07:00. It scrapes the dealership's website inventory, diffs it against the previous run, and generates bilingual (Chinese/English) listing posts and canned replies. It sends everything in one email to a used-car salesperson (the "user"). All the user does is read the email, copy, and post.
 
-Phase 1 covers only the inventory → posts → email pipeline, **with no LLM anywhere in it**: code fills in the facts, and lead-in sentences rotate through a human-reviewed library. Phase 1.5 adds a bilingual inventory site, regenerated daily: posts pull customers in, the site catches them. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
+Phase 1 covers only the inventory → posts → email pipeline. **The copy-ready post contains no LLM text**: code fills in the facts, and lead-in sentences rotate through a human-reviewed library. Codex separately writes a labelled "AI reference draft" shown below the official post, for the user to draw on (7.5). Phase 1.5 adds a bilingual inventory site, regenerated daily: posts pull customers in, the site catches them. A customer follow-up sheet comes in Phase 2. Monitoring public "wanted" posts is out of scope for now.
 
 ## 2. Background and motivation
 
@@ -39,7 +39,7 @@ Phase 1 covers only the inventory → posts → email pipeline, **with no LLM an
 
 | Principle | What it means |
 | --- | --- |
-| Facts come only from code | Year/model, mileage, colour, features, condition, price, stock #, VIN and Dealer # are templated from website data. Lead-ins and hashtags come from a human-reviewed sentence library and whitelist. **No LLM-generated text reaches a post or the site** — the rule holds by construction, not by filtering. |
+| Facts come only from code | Year/model, mileage, colour, features, condition, price, stock #, VIN and Dealer # are templated from website data. Lead-ins and hashtags in the official post come from a human-reviewed sentence library and whitelist. **No LLM-generated text reaches the official post or the site** — the rule holds by construction, not by filtering. Codex only produces a clearly labelled "AI reference draft", which never reaches the site. |
 | Map, don't translate | Chinese for colour, transmission, drivetrain, body type, title status and title suffixes comes from a human-maintained mapping table; anything unmapped stays in English. No LLM translation, ever. |
 | Complexity stays with the maintainer | The user never touches the server, ChatGPT settings, or any config. |
 | Compliance enforced in code | Before sending, check that each post has a complete fact block plus Dealer #, stock # or VIN, and a price line; a car missing any of them is left out of the email. |
@@ -166,16 +166,22 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 - **Read the doc fee from the detail-page description** (`Doc Fee: $699`) and alert Lei if it differs from config, so posts don't show a stale fee after a change.
 - The site's "Under $10k" category uses the fee-inclusive total: a $9,999 car totals $10,698 and doesn't qualify.
 
-### 7.5 Codex (not used in Phase 1)
+### 7.5 Codex: AI reference draft (M2.5, optional)
 
-v1 planned to have Codex write lead-ins and hashtags. The review showed that Codex-written tags and lead-ins can still carry condition claims ("fuel-efficient", "one owner"), and that Chinese numerals (七座, 一手) slip past digit filters. Feeding website text to Codex also opens a prompt-injection path, and a read-only sandbox can still read the whole VM, including `.env` and `~/.codex/auth.json`. With a human-written sentence library, Codex's only remaining value is variety, which rotation already provides.
+v1 had Codex write the official post's lead-ins and hashtags. The review showed Codex text can still carry condition claims ("fuel-efficient", "one owner", "#七座") and Chinese numerals slip past digit filters. So in v2 the official post uses no Codex at all.
 
-So **Phase 1 does not use Codex**. If it is brought back later:
+But a human publishes every post, so Codex copy is useful as a **reference** that makes posts livelier and more varied:
 
-- It may only **pick sentence IDs** from the library, never generate text; its input is make, model and category only, never website text.
-- Invocation (these flags confirmed present in codex-cli 0.178.0): `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules -s read-only -C <empty temp dir> --output-schema schema.json -o out.json - < prompt.txt`.
-- Run it as a separate Unix user that cannot read `.env`; on timeout, kill the whole process group; re-validate the output in Python and fall back to the library default per car, so one bad entry doesn't sink the batch.
-- `~/.codex/auth.json` is full access to the user's ChatGPT account; keeping it on Lei's VM needs her agreement. Also check whether OpenAI's terms allow unattended use of a personal subscription.
+- **Reference, never default**: for each car the email shows the code-generated official post first, then a separate "AI reference draft" in a differently shaded box headed "Written by AI, for reference only, may contain errors — check against the facts above before posting".
+- **Compliance stays with code**: the AI draft is only a body paragraph (zh and en) plus a few hashtag suggestions. Price line, Dealer #, stock #, VIN and contact details are still appended by code, so even if the user uses the AI paragraph wholesale, no compliance item is missing.
+- **Code highlights suspicious claims instead of silently deleting them**: scan the draft for numerals (Chinese numerals included), years, colours, condition and feature words (e.g. 无事故, 一手, 省油, 低里程, 空间大, 车况好, 四驱, 七座, no accidents, one owner, low mileage, fuel-efficient, AWD). Anything not backed by the car's structured data is highlighted, with a note: "highlighted claims are not on the dealership website — delete or verify". Suggested hashtags are checked the same way; any outside the whitelist are marked "use your judgement".
+- **"No Accidents" stays a red line**: if the dealership data doesn't explicitly mark it and the draft contains any "no accidents"-type claim, the whole AI draft is suppressed.
+- **Structured input only**: make, model, year, mileage, colour, transmission, drivetrain, fuel, seats, category and the dealership's title suffix — **never the website's description text**, to avoid prompt injection.
+- **Invocation** (flags confirmed present in codex-cli 0.178.0): `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules -s read-only -C <empty temp dir> --output-schema schema.json -o out.json - < prompt.txt`. One batched call per day; Python re-validates the output per car and simply omits a car's draft if its entry is bad.
+- **Isolation**: Codex runs as a separate Unix user that can't read `.env` or project data; on a 10-minute timeout the whole process group is killed.
+- **Failure never blocks the email**: on timeout, exhausted quota or expired login, the email goes out without AI drafts and Lei is alerted.
+- **Account and terms**: `~/.codex/auth.json` is full access to the user's ChatGPT account; keeping it on Lei's VM needs her agreement. Also check whether OpenAI's terms allow unattended use of a personal subscription.
+- **Schedule**: after M2, as M2.5, so it doesn't affect tonight's M0–M2 path.
 
 ### 7.6 Canned replies
 
@@ -242,6 +248,7 @@ The dealership's website is English-only, which is hard going for Chinese-speaki
 | M0 Environment (~30 min) | VM, dedicated Unix user, venv, dedicated Gmail (2FA on, app password), `.env` mode 600 | Test email arrives |
 | M1 Scrape & diff (~1.5–2 h) | robots.txt, parsing, completeness check, VIN keying, SQLite, all diff rules, sanity check, write order, `--bootstrap`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → shows as new; raise a price → shows as price drop; simulated abnormal run leaves the snapshot unchanged; simulated send failure → reported again next day |
 | M2 Details & posts (~2 h) | Daily detail re-fetch, photo cache, mapping table, sentence library, hashtag whitelist, title formula, StrictUndefined, compliance check, price line, doc-fee check, canned replies | Facts checked line by line on 3 real cars; remove a field → that car is left out and Lei is alerted |
+| M2.5 AI reference draft (~1–1.5 h, optional) | Codex call, separate Unix user, structured input, suspicious-claim highlighting, "no accidents" red line, graceful failure | On 3 cars, every claim not on the website is highlighted; a forced "no accidents" claim suppresses the whole draft; Codex failure still sends the email |
 | M3 Daily email (~1 h) | Template, posting schedule, daily picks, 17MB attachment cap, "sent for date" record | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll; same-day rerun sends no second email |
 | M3.5 Bilingual inventory site (~0.5–1 day, after M3 is stable) | Home, category, vehicle and sold-with-recommendations pages (own cover thumbnails); built daily and deployed to Cloudflare Pages | Chinese and English home and category pages open on a phone, and the toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold", its cover image, and 3 similar cars; footer shows Motor One, Dealer # and address |
 | M4 Scheduling & alerts (~1 h) | systemd timer (`OnCalendar=*-*-* 07:00 America/Vancouver`, `Persistent=true`), flock, exception alerts, external heartbeat, log rotation | Wrong domain → only Lei gets an alert; VM stopped for a day → heartbeat service notifies Lei; after 3 clean days, add the user as recipient |
@@ -262,6 +269,7 @@ car-assistant/
 │   ├── photos.py          # download, resize, cache by VIN + URL hash
 │   ├── compose.py         # title, fact block, mapping table, sentence library, tags, price line
 │   ├── compliance.py      # completeness and compliance checks; doc-fee check
+│   ├── ai_draft.py        # Codex reference draft; suspicious-claim highlighting (M2.5)
 │   ├── mailer.py          # Jinja2 + SMTP; send log
 │   ├── site.py            # build and deploy the bilingual site (M3.5)
 │   ├── heartbeat.py       # external heartbeat ping
@@ -345,6 +353,7 @@ schedule_tz: America/Vancouver
 | Hillz redesign | No data, or false "all sold" | Validate required keys and count; on abnormal runs alert Lei only and write no snapshot |
 | Website data-entry errors | Post doesn't match the car | Dealership's responsibility; include detail and Carfax links; (optional) cross-check year/make via VIN decoding |
 | Mapping-table mistranslation (especially title status) | Material misstatement | Lei reviews the table; unmapped words stay in English; Rebuilt/Salvage shown verbatim with explanation |
+| User copies the AI reference draft wholesale | Condition claims may be false | Suspicious claims auto-highlighted; any "no accidents"-type claim suppresses the draft; compliance appended by code; box says "reference only" |
 | Reply GPT invents information | Same failure the dealership had before | The only LLM path code can't enforce; rules in the GPT instructions; prefer canned replies; user reads every draft |
 | Alerts share the email channel | If the VM or Gmail is down, no alert goes out | External heartbeat in M4 |
 | hillzcdn photos removed after a sale | Broken images on sold pages | Keep an own cover thumbnail per car |
@@ -357,7 +366,7 @@ schedule_tz: America/Vancouver
 | Alternative | Why rejected |
 | --- | --- |
 | OpenAI API | Extra cost |
-| Codex writes lead-ins and hashtags (v1) | Tags and lead-ins can still carry condition claims; Chinese numerals evade filters; prompt-injection risk; a rotating library gives the same variety |
+| Codex writes the official post's lead-ins and hashtags (v1) | Tags and lead-ins can still carry condition claims; Chinese numerals evade filters; replaced by a separately labelled reference draft (7.5) |
 | LLM translates fields | Mistranslating title status is a material misstatement; a mapping table is reliable |
 | Playwright for all scraping | Data is already server-rendered |
 | LLM writes the whole post | Exactly what failed for the dealership before |
@@ -378,11 +387,12 @@ schedule_tz: America/Vancouver
 
 ## 14. Review focus (round 2)
 
-1. **With Codex removed in v2**, does "facts only from code" now hold by construction? Any gaps left in the sentence library, hashtag whitelist or mapping table?
-2. **Diff rules and write order (7.1–7.2)**: any contradictions or remaining gaps?
-3. **Price line**: is the default in 7.4, and its reasoning, sound?
-4. **Site hosting**: Cloudflare Pages direct-upload deployment and where its credentials live.
-5. **Estimates**: is M0–M2 tonight realistic?
+1. **In the official post**, does "facts only from code" now hold by construction? Any gaps left in the sentence library, hashtag whitelist or mapping table?
+2. **AI reference draft (7.5)**: how to design the suspicious-claim keyword list so it doesn't miss too much; how to detect the "no accidents" red line; is Codex isolated enough?
+3. **Diff rules and write order (7.1–7.2)**: any contradictions or remaining gaps?
+4. **Price line**: is the default in 7.4, and its reasoning, sound?
+5. **Site hosting**: Cloudflare Pages direct-upload deployment and where its credentials live.
+6. **Estimates**: is M0–M2 tonight realistic?
 
 ## 15. Review log
 
@@ -391,7 +401,7 @@ schedule_tz: America/Vancouver
 - Price line defaults to the fee-inclusive total (7.4), citing VSA's 2026-04-21 bulletin.
 - Site moved from GitHub Pages to Cloudflare Pages (7.9).
 - Attachment cap lowered from 20MB to 17MB, accounting for base64 overhead.
-- Codex removed from Phase 1; lead-ins from a rotating human-written library, hashtags from a whitelist, Chinese field values from a mapping table (7.3, 7.5).
+- No Codex in the official post; lead-ins from a rotating human-written library, hashtags from a whitelist, Chinese field values from a mapping table (7.3). Lei chose to keep Codex for a separately labelled "AI reference draft" with suspicious claims auto-highlighted (7.5, M2.5).
 - Sanity check made quantitative; abnormal runs write no snapshot and don't count toward "sold"; diff committed after a successful send; send date recorded (7.2).
 - Vehicles keyed by VIN; "back in stock" and "now priced" added; $100 drop threshold against the last reported price; precedence for listing vs sold page; bootstrap tie-break (7.1).
 - StrictUndefined guarantees complete fact blocks; daily detail re-fetch; photos cached by VIN + URL hash; doc fee checked against the detail page (7.3, 7.4, 7.7).
