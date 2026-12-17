@@ -1,0 +1,30 @@
+# Copy to config.yaml (not in git) and adjust. Every key is optional: missing keys use
+# the defaults in car_assistant/config.py. This file holds the M1 keys only; later
+# milestones add the rest of proposal 0001 section 9.
+
+dealer:
+  domain: motorone.ca
+
+fetch:
+  user_agent: "Mozilla/5.0 (compatible; inventory-check/0.1)"   # generic; no personal details
+  min_interval_s: 1.5          # spacing between requests
+  retries: 3                   # on 5xx and network errors only; 4xx never retried
+  backoff_s: 2.0               # sleeps 2, 4, 8 s between retries
+  timeout_s: 30
+
+diff:
+  min_price_drop: 100
+  abnormal_min_count: 10
+  abnormal_drop_ratio: 0.3
+  min_hours_between_runs: 20   # two absences count as "2 consecutive" only this far apart
+  control_check_cars: 3        # listed cars spot-checked before any sold verification
+
+fields:
+  min_valid_price: 500         # prices outside this range are treated as placeholders
+  max_valid_price: 500000
+
+paths:
+  db: data/car.db
+  evidence_dir: data/evidence  # detail pages of delisted cars, saved for inspection
+
+schedule_tz: America/Vancouver
