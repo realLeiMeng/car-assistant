@@ -1,7 +1,7 @@
 """Plain-text daily report. Stand-in for the M3 email: same sections, no posts yet."""
 from __future__ import annotations
 
-from .run import BACK, DELISTED, NEW, PRICE_DROP, SOLD, RunResult, car_label
+from .run import BACK, DELISTED, NEW, NOW_PRICED, PRICE_DROP, PRICE_WITHDRAWN, SOLD, RunResult, car_label
 
 
 def _money(v: int | None) -> str:
@@ -15,11 +15,15 @@ def _line(car: dict, base: str) -> str:
 
 
 def subject(result: RunResult) -> str:
-    n = {k: sum(e.kind == k for e in result.events) for k in (NEW, BACK, PRICE_DROP, DELISTED, SOLD)}
+    n = {k: sum(e.kind == k for e in result.events) for k in (NEW, BACK, PRICE_DROP, NOW_PRICED, PRICE_WITHDRAWN, DELISTED, SOLD)}
     mm_dd = result.local_date[5:].replace("-", "/")
     parts = [f"新到 {n[NEW]} 台", f"降价 {n[PRICE_DROP]} 台"]
     if n[BACK]:
         parts.append(f"重新上架 {n[BACK]} 台")
+    if n[NOW_PRICED]:
+        parts.append(f"新标价 {n[NOW_PRICED]} 台")
+    if n[PRICE_WITHDRAWN]:
+        parts.append(f"撤价 {n[PRICE_WITHDRAWN]} 台")
     gone = n[DELISTED] + n[SOLD]
     parts.append(f"下架 {gone} 台" + (f"（其中已售 {n[SOLD]} 台）" if n[SOLD] else ""))
     return f"【今日车源 {mm_dd}】" + " · ".join(parts)
@@ -39,6 +43,12 @@ def render(result: RunResult, domain: str) -> str:
     section("New", (NEW,), lambda e: f"{_line(e.car, base)} · {_money(e.new_price)}")
     section("Back in stock — please repost", (BACK,), lambda e: f"{_line(e.car, base)} · {_money(e.new_price)}")
     section("Price drops", (PRICE_DROP,), lambda e: f"{_line(e.car, base)} · {_money(e.old_price)} → {_money(e.new_price)}")
+    section("Now priced", (NOW_PRICED,), lambda e: f"{_line(e.car, base)} · {_money(e.new_price)}")
+    section(
+        "Price withdrawn on the website — please remove the price from your post",
+        (PRICE_WITHDRAWN,),
+        lambda e: f"{_line(e.car, base)} · was {_money(e.old_price)}",
+    )
     section(
         "Delisted on the website — please delete posts",
         (SOLD, DELISTED),

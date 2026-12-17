@@ -14,6 +14,7 @@ from .fetch import Fetcher, FetchError, robots_allows
 
 # Event kinds, in report order.
 NEW, BACK, PRICE_DROP, DELISTED, SOLD = "new", "back", "price_drop", "delisted", "sold"
+NOW_PRICED, PRICE_WITHDRAWN = "now_priced", "price_withdrawn"
 
 
 @dataclass
@@ -111,6 +112,11 @@ def _observe_seen(conn, listings, now_iso, alerts) -> set[int]:
             if key in seen:
                 alerts.append(f"listing {lst.listing_id} shares VIN {lst.vin} with another listing today; skipped")
                 continue
+            if row["state"] == SOLD:
+                alerts.append(
+                    f"{car_label(row)} was marked sold but is back on the listing; "
+                    "the listing wins (back in stock), please check"
+                )
             changed = row["price"] != lst.price or row["call_for_price"] != int(lst.call_for_price)
             sets = ", ".join(f"{k} = ?" for k in values)
             conn.execute(
@@ -204,17 +210,20 @@ def pending_events(conn: sqlite3.Connection, min_drop: int) -> list[Event]:
                 events.append(Event(NEW, c, new_price=car["price"]))
             elif car["reported_state"] in (DELISTED, SOLD):
                 events.append(Event(BACK, c, new_price=car["price"]))
-            elif (
-                car["reported_state"] == "active"
-                and car["price"] is not None
-                and car["reported_price"] is not None
-                and car["reported_price"] - car["price"] >= min_drop
-            ):
-                events.append(Event(PRICE_DROP, c, old_price=car["reported_price"], new_price=car["price"]))
+            elif car["reported_state"] == "active":
+                told, now = car["reported_price"], car["price"]
+                if told is not None and now is not None and told - now >= min_drop:
+                    events.append(Event(PRICE_DROP, c, old_price=told, new_price=now))
+                elif told is None and now is not None:
+                    # call-for-price turned off, or a price appeared (proposal 7.1 "now priced")
+                    events.append(Event(NOW_PRICED, c, new_price=now))
+                elif told is not None and now is None:
+                    # her post shows a price the website no longer shows (proposal 7.1 "price withdrawn")
+                    events.append(Event(PRICE_WITHDRAWN, c, old_price=told))
         elif car["state"] in (DELISTED, SOLD) and car["reported_known"] and car["reported_state"] == "active":
             # Only cars she was told about (proposal 7.2).
             events.append(Event(car["state"], c))
-    order = {NEW: 0, BACK: 1, PRICE_DROP: 2, SOLD: 3, DELISTED: 3}
+    order = {NEW: 0, BACK: 1, PRICE_DROP: 2, NOW_PRICED: 3, PRICE_WITHDRAWN: 4, SOLD: 5, DELISTED: 5}
     return sorted(events, key=lambda e: order[e.kind])
 
 
@@ -226,8 +235,8 @@ def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str) -
                 "UPDATE vehicles SET reported_known = 1, reported_state = 'active', reported_price = ? WHERE key = ?",
                 (e.car["price"], key),
             )
-        elif e.kind == PRICE_DROP:
-            conn.execute("UPDATE vehicles SET reported_price = ? WHERE key = ?", (e.new_price, key))
+        elif e.kind in (PRICE_DROP, NOW_PRICED, PRICE_WITHDRAWN):
+            conn.execute("UPDATE vehicles SET reported_price = ? WHERE key = ?", (e.car["price"], key))
         else:
             conn.execute("UPDATE vehicles SET reported_state = ? WHERE key = ?", (e.kind, key))
     conn.execute(

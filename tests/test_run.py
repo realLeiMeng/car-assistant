@@ -3,7 +3,7 @@ import unittest
 
 from car_assistant import store
 from car_assistant.fetch import Response
-from car_assistant.run import BACK, DELISTED, NEW, PRICE_DROP, SOLD, run
+from car_assistant.run import BACK, DELISTED, NEW, NOW_PRICED, PRICE_DROP, PRICE_WITHDRAWN, SOLD, run
 from tests.helpers import FakeFetcher, cfg, day, db, detail_html, new_record, records, slug_for
 
 
@@ -217,7 +217,8 @@ class DiffRules(Base):
         recs = records()
         recs[2]["sell_price"] = 1
         r = self.go(day(1), recs)
-        self.assertEqual(r.events, [])
+        # Her post shows the real price; the website no longer shows a valid one.
+        self.assertEqual(self.kinds(r), [PRICE_WITHDRAWN])
         self.assertTrue(any("placeholder" in a for a in r.alerts))
 
     def test_dry_run_style_no_deliver_commits_nothing_reported(self):
@@ -231,6 +232,68 @@ class DiffRules(Base):
         from car_assistant.run import BaselineExists
         with self.assertRaises(BaselineExists):
             run(self.conn, self.fetcher, self.cfg, day(1), bootstrap=True)
+
+
+
+class RareCases(Base):
+    """M1.5 (proposal section 8): one test per case."""
+
+    @staticmethod
+    def cfp(recs, listing_id, on):
+        rec = next(r for r in recs if r["id"] == listing_id)
+        rec["vehicle_site_detail"]["call_for_price"] = on
+        return rec
+
+    def test_now_priced_when_call_for_price_turns_off(self):
+        recs = records()
+        rec = self.cfp(recs, 643923, False)                     # 2013 BMW M6, call-for-price in the fixture
+        r = self.go(day(1), recs)
+        self.assertEqual(self.kinds(r), [NOW_PRICED])
+        self.assertEqual(r.events[0].new_price, rec["sell_price"])
+        self.assertEqual(self.go(day(2)).events, [])            # told once
+        rec["sell_price"] -= 1000
+        r = self.go(day(3), recs)
+        self.assertEqual(self.kinds(r), [PRICE_DROP])            # drops now measured from the told price
+
+    def test_price_withdrawn_when_call_for_price_turns_on(self):
+        recs = records()
+        rec = self.cfp(recs, 664658, True)                      # 2022 Tesla Model Y, priced in the fixture
+        r = self.go(day(1), recs)
+        self.assertEqual(self.kinds(r), [PRICE_WITHDRAWN])
+        self.assertEqual(r.events[0].old_price, rec["sell_price"])
+        self.assertEqual(self.go(day(2)).events, [])
+        self.cfp(recs, 664658, False)
+        r = self.go(day(3), recs)
+        self.assertEqual(self.kinds(r), [NOW_PRICED])
+
+    def test_price_withdrawn_only_for_cars_she_was_told_about(self):
+        added = new_record(self.recs[0], 900005, "TESTVIN0000000005")
+
+        def broken(_):
+            raise OSError("down")
+
+        self.go(day(1), self.recs + [added], deliver=broken)    # never told
+        added["vehicle_site_detail"]["call_for_price"] = True
+        r = self.go(day(2), self.recs + [added])
+        self.assertEqual(self.kinds(r), [NEW])                  # first heard of: new, no price
+        self.assertIsNone(r.events[0].new_price)
+
+    def test_price_changes_still_reported_during_a_sudden_drop(self):
+        recs = records()[:30]
+        self.cfp(recs, recs[0]["id"], True)
+        r = self.go(day(1), recs)
+        self.assertEqual(r.status, "suspicious")
+        self.assertEqual(self.kinds(r), [PRICE_WITHDRAWN])
+
+    def test_sold_car_back_on_listing_wins_and_alerts(self):
+        gone = self.recs[7]
+        rest = [r for r in self.recs if r is not gone]
+        self.fetcher.detail_override[slug_for(gone)] = Response(200, detail_html(gone["id"], "2026-12-18"))
+        self.go(day(1), rest)
+        self.assertEqual(self.kinds(self.go(day(2), rest)), [SOLD])
+        r = self.go(day(3), self.recs)
+        self.assertEqual(self.kinds(r), [BACK])
+        self.assertTrue(any("marked sold but is back" in a for a in r.alerts))
 
 
 class NoBaselineYet(unittest.TestCase):
