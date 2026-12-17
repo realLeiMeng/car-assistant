@@ -42,7 +42,7 @@ Phase 1 covers only the inventory → posts → email pipeline. **The copy-ready
 | Facts come only from code | Year/model, mileage, colour, features, condition, price, stock #, VIN and Dealer # are templated from website data. Lead-ins and hashtags in the official post come from a human-reviewed sentence library and whitelist. **No LLM-generated text reaches the official post or the site** — the rule holds by construction, not by filtering. Codex only produces a clearly labelled "AI reference draft", which never reaches the site. |
 | Map, don't translate | Chinese for colour, transmission, drivetrain, body type, title status and title suffixes comes from a human-maintained mapping table; anything unmapped stays in English. No LLM translation, ever. |
 | Complexity stays with the maintainer | The user never touches the server, ChatGPT settings, or any config. |
-| Compliance enforced in code | Before sending, check that each post's required fields are present and non-empty, plus Dealer # and stock # or VIN; priced cars must have a price line, price-on-request cars get none. A car missing a required field is left out of the email. |
+| Compliance enforced in code | Before sending, check that each post's required fields are present and non-empty, plus Dealer # and stock # (or, if the stock # is empty, a VIN the website shows); priced cars must have a price line, price-on-request cars get none. A car missing a required field is left out of the email. |
 | Better to send nothing than something wrong | If scraping looks abnormal, alert Lei only — never tell the user "everything sold", and don't write the snapshot. |
 
 ## 5. Data source (M0.5 checked, 2026-12-17)
@@ -175,7 +175,7 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 - **Title parsing** (M0.5; verified by the reviewer on all 17 problem cars): suffixes are in `Vehicle.trim` after `|` (37 cars). On 17 cars `model` also contains the year and make, sometimes with the whole suffix, e.g. `model` = `2016 MINI Cooper S Paceman ALL4 | Factory John Cooper Works Package | 62,970 km`. Rules:
     - Strip a leading year and make from `model` (make compared case-insensitively: the field says TOYOTA, the model says Toyota).
     - Also strip a leading duplicate year, make and model from `trim` (the Chevrolet's trim begins "2008 Chevrolet Equinox LS|…", which would otherwise appear twice in the title).
-    - Split suffix segments on `|` from both `model` and `trim`; drop empty segments (the MINI's trim is just `|`) and junk fragments of length ≤ 1 (the 2008 Alphard's trim starts with a stray "v").
+    - Split suffix segments on `|` from both `model` and `trim`; drop empty segments and segments of length ≤ 1 (the MINI's trim is just `|`); then strip a leading single letter followed by a space (`^[a-z]\s+`, case-insensitive). The 2008 Alphard yields the segment "v Twin Sunroofs" — the "v" is a stray prefix inside a segment, not a segment of its own, so a length filter alone would pass it into Dealer highlights as-is.
 - **Suffix facts are cross-checked against fields**: mileage, colour (e.g. "Black on Black", "White on Beige"), transmission, drivetrain and "Clean Title" mentioned in suffixes are checked against the matching fields. All agree today; on a mismatch, use the field value and alert Lei.
 - **Dealer highlights are quoted dealership text, not facts the tool checked**: suffixes also carry the dealership's own claims such as "Luxury SUV", "Sporty Hatchback", "700 HP", "German-Imported Exhaust" and "ONE OWNER", copied as designed. Apart from the cross-checked fields above, the tool doesn't vouch for them.
 - **Mileage unit**: km or miles per `odometer_type`; never assume km.
@@ -183,7 +183,7 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
 - **Lead-in**: Chinese and English sentences per audience group (commuter, family, electric, luxury, general) in `templates/leadins.yaml`. **5–6 per group is enough to start**; a starter draft is in `docs/drafts/leadins.yaml` for Lei to review and copy over. The library grows over time: good lines from AI reference drafts (7.5) that carry no highlighted claims are added after Lei reviews them. Code rotates within the group and avoids repeating the same line for the same car back-to-back; with a small library, repeats are fine. Sentences make no claims about condition, features or capability (not "fuel-efficient", "spacious", "well maintained", "a practical pick", "great in snow") and **state no quantities or specs** — only use cases and audiences, e.g. "great for the daily commute". The character 一 in everyday phrases such as 一家人 ("the whole family"), 第一台车 ("first car") or 第一次 ("first time") is not a quantity. A test scans `leadins.yaml` against the 7.5 claim list and fails if the library contains a claim. The allow-list removes only the idiom's own text before scanning — **it never skips the whole line**, or a 一台 in a line would hide anything else in it.
 - **Fact block**: year/model, mileage, colour, transmission, drivetrain, title status, detail-page and Carfax links. Chinese via the mapping table; unmapped values stay in English. **Title statuses such as Rebuilt or Salvage are always shown in the original English with a Chinese explanation; the table is reviewed by Lei, since a mistranslation would be a material misstatement.**
 - **Required and optional fields**:
-    - Required: year, make, model, mileage, stock # or VIN; plus price for priced cars. If any is missing (null and empty string included), the car is left out of the email and Lei is alerted.
+    - Required: year, make, model, mileage; **stock # required, falling back to a VIN the website shows when the stock # is empty**; with neither, the car is left out and Lei is alerted (posts print the VIN only where the website shows it, so a hidden VIN can't serve as the identifier); plus price for priced cars. If any is missing (null and empty string included), the car is left out of the email and Lei is alerted.
     - Optional: exterior and interior colour, transmission, drivetrain, Carfax link, etc. When empty, the whole line is omitted — never a blank line or "None".
     - **Field normalization** (M0.5): normalize make case and spelling (TOYOTA → Toyota; unify Mercedes-Benz / Mercedes Benz); accept AWD, 4WD and 4X4 as drivetrains and treat non-drivetrain values like "automatic" as empty; use `Transmission.name` and treat a disagreement between the two transmission fields as empty with an alert to Lei; treat Gasoline and Gasoline Fuel as one value.
     - **Forbidden field**: `more_option` is an 82-item generic catalogue, not this car's features, and **must never be read anywhere**. A test asserts the code never references it.
@@ -483,7 +483,7 @@ schedule_tz: America/Vancouver
 
 ## 14. Review focus (round 8)
 
-After v9 the design is essentially stable. Suggest starting M1 now and revising the proposal as development turns up issues.
+v9 is final; no round 8. M1 starts now, and the proposal is revised as development turns up issues.
 
 ## 15. Review log
 
@@ -562,5 +562,11 @@ After v9 the design is essentially stable. Suggest starting M1 now and revising 
 - Colour, transmission, drivetrain and Clean Title in suffixes cross-checked against fields, not just mileage (7.3).
 - Bentley added to the luxury makes (section 9).
 - Title parsing refined: case-insensitive make, duplicate year/make/model stripped from trim, empty and junk segments dropped; English title without trim; suffix segments on a "Dealer highlights" line, stated as quoted, unverified dealership text (7.3).
+
+**v9 corrections (Claude Code, 2026-12-17)**:
+
+- Junk rule now also strips a leading single letter plus space inside a segment; otherwise the Alphard's "v Twin Sunroofs" would reach Dealer highlights as-is (7.3).
+- Required identifier: stock # required, falling back to a website-shown VIN; with neither, the car is left out and Lei alerted (4, 7.3). No car today has an empty stock #; this guards future data.
+- Proposal final; M1 starts, with M0.5's saved `cars.html` copied into `tests/fixtures/` as the first offline fixture.
 
 **Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.
