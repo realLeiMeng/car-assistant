@@ -88,3 +88,6 @@ allow_idioms:   # 含"一"但不表示数量的日常用语 / everyday phrases c
   - 一起
   - 第一台车
   - 第一次
+  - 值得一看
+  - 试一试
+  - 二手        # 指二手车，不是数量 / means pre-owned, not a quantity
