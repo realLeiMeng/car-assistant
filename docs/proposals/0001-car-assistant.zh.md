@@ -384,7 +384,7 @@ diff:
 fields:
   min_valid_price: 500
   max_valid_price: 500000
-  title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # 扫描前先去掉共有的模板文字
+  title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # 直接扫描全文；真的命中时再加例外
   no_accident_suffix_regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"   # 匹配后照抄原文
 email:
   to: ["<Lei 的邮箱>"]          # M4 之后加上使用者

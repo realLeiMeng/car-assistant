@@ -384,7 +384,7 @@ diff:
 fields:
   min_valid_price: 500
   max_valid_price: 500000
-  title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # strip shared boilerplate before scanning
+  title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # scans the whole text; add exceptions only if a real match appears
   no_accident_suffix_regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"   # copy the matched text verbatim
 email:
   to: ["<Lei's email>"]        # add the user after M4
