@@ -29,15 +29,18 @@ claims:
   - {name: digits, pattern: "\\d", backed_by: null}
   - {name: chinese_numerals, pattern: "[零一二两三四五六七八九十百千万]", backed_by: null,
      except: ["一家人", "一台", "一下", "一起", "一看", "试一试", "第一次", "第一台车", "二手", "万一", "一定", "一样", "一些", "一点", "下一任", "新车一样"]}
-  - {name: colour, pattern: "[白黑灰银红蓝绿黄棕金橙紫米]色|[白黑灰银红蓝绿]车|\\bwhite\\b|\\bblack\\b|\\bgr[ae]y\\b|\\bsilver\\b|\\bred\\b|\\bblue\\b|\\bgreen\\b|\\byellow\\b|\\bbrown\\b|\\bgold\\b|\\borange\\b|\\bbeige\\b",
+  # 实现时颜色正则由 templates/mapping.yaml 里的中文颜色值自动生成，再加上通用的 […]色 规则；
+  # 下面列的颜色名只是映射表建好之前的临时补充。
+  # In code the colour pattern is generated from the zh colour values in templates/mapping.yaml, plus the generic […]色 rule;
+  # the names listed below are a stopgap until the mapping exists.
+  - {name: colour, pattern: "[白黑灰银红蓝绿黄棕金橙紫米]色|[白黑灰银红蓝绿]车|珍珠白|象牙白|冰川白|宝石蓝|海军蓝|午夜黑|曜石黑|星空灰|钛灰|香槟|酒红|中国红|\\bwhite\\b|\\bblack\\b|\\bgr[ae]y\\b|\\bsilver\\b|\\bred\\b|\\bblue\\b|\\bgreen\\b|\\byellow\\b|\\bbrown\\b|\\bgold\\b|\\borange\\b|\\bbeige\\b",
      backed_by: {field: exterior_colour, via: mapping}, except: ["网红"]}
 
   # ---- 由数据支持的配置 / specs data can back ----
   - {name: awd, pattern: "四驱|全驱|\\bawd\\b|\\b4wd\\b|\\b4x4\\b", backed_by: {field: drivetrain, values: [AWD, 4WD]}}
   - {name: seven_seats, pattern: "七座|7座|三排|\\b7[- ]?seat|\\bseven[- ]seat|third row", backed_by: {field: seats, min: 7}}
   - {name: nev, pattern: "新能源", backed_by: {field: fuel_type, values: [Electric, Plug-in Hybrid]}}
-  - {name: ev, pattern: "电车|纯电|\\bev\\b|\\belectric\\b", backed_by: {field: fuel_type, values: [Electric]},
-     except: ["电动座椅", "电动尾门", "电动天窗"]}
+  - {name: ev, pattern: "电车|纯电|\\bev\\b|\\belectric\\b", backed_by: {field: fuel_type, values: [Electric]}}
   - {name: hybrid, pattern: "混动|油电|\\bhybrid\\b", backed_by: {field: fuel_type, values: [Hybrid, Plug-in Hybrid]}}
   - {name: phev, pattern: "插混|\\bphev\\b|\\bplug-in\\b", backed_by: {field: fuel_type, values: [Plug-in Hybrid]}}
   - {name: automatic, pattern: "自动挡|\\bautomatic\\b", backed_by: {field: transmission, values: [Automatic]}}
