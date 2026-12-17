@@ -458,6 +458,7 @@ schedule_tz: America/Vancouver
 - [ ] Phase 2: whether the dealership has rules about salespeople keeping customer information personally
 - [ ] Whether OpenAI's terms allow unattended Codex use on a personal ChatGPT subscription (settle before M2.5)
 - [ ] (When the site is enabled) Site on `*.pages.dev` or a custom domain (decide before links go into posts)
+- [ ] Does the dealership have an internal inventory system (reachable only on its network)? If so, does it hold data the website lacks (e.g. sold status), and may salespeople export it? This tool uses only the public website and never connects to internal systems without the dealership's explicit permission
 - [ ] Must ads mention prior use (rental, taxi, police) or out-of-province history? (ask the manager)
 - [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
 
