@@ -1,6 +1,6 @@
 # Proposal 0001: car-assistant — a daily helper for a used-car salesperson
 
-- Status: Draft v4, incorporating three rounds of Claude Code review (see section 15)
+- Status: Draft v5, incorporating four rounds of Claude Code review (see section 15)
 - Author: Lei
 - Date: 2026-12-16
 - Repo: realLeiMeng/car-assistant
@@ -135,7 +135,11 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 - **Price added**: price goes from empty/0 to a real number — labelled "now priced", not a drop.
 - **Price on request**: `sell_price` empty or 0 — excluded from price-drop logic; no price in the post.
 - **"2 consecutive runs" means distinct days**: two observations count as two only if at least 20 hours apart (configurable). A same-day rerun (Lei retrying after an SMTP failure, or a `Persistent=true` catch-up followed by a manual run) counts once; otherwise a car missing for a few hours would be reported sold. Every "2 consecutive" rule below uses this.
-- **Sold**: absent from the listing for 2 consecutive **normal** runs, or present on `/cars/sold`. Absent once → `missing`, not reported; **absent once and then back is not reported either** — treated as if nothing happened.
+- **Delisted vs sold**:
+    - **Delisted**: absent from the listing on 2 consecutive normal runs (distinct days). Absent once → `missing`, not reported; **absent once and then back is not reported either**.
+    - **Sold**: delisted **and** backed by positive evidence — listed on `/cars/sold`, or explicitly marked sold in the detail data. A 404 or error page is **not evidence**, since a site redesign or routing change would make every car's detail page fail.
+    - In the email both go in one section, "Delisted on the website — please delete posts": cars with evidence are labelled "Sold", the rest "Delisted". For the user the action is the same — stop promoting the car; the distinction just avoids calling a car sold without evidence.
+    - **Control check**: before verifying sales, fetch the detail pages of 2–3 cars still listed. If those fail too, the verification step itself is broken: stop and alert Lei.
 - **On both the listing and the sold page**: the listing wins (still for sale), and Lei gets an alert to check by hand.
 - **Posts and the site show only the current price** — never "was $X, now $Y", since a comparison is itself a price claim. The old → new change appears only in the email to the user, for her reference.
 - **First run** uses `--bootstrap` to build a baseline only. All cars share one first-seen date, so "longest in stock" and "newest first" break ties by original listing order, then `id`.
@@ -145,18 +149,16 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 - **Two levels of checks**:
     - **Page-level abnormal** (the whole run is void): 0 in-stock cars, or required page keys such as `vehiclesData2` missing.
     - **Car-level gaps** (that car only): a car missing a VIN, price or other field is just left out of that day's posts; the run continues. A missing VIN falls back to `id`; an empty price means price on request.
-- **Sudden drop in count**: fewer than 10 in-stock cars, or more than 30% below the last normal run, is suspicious — alert Lei and write nothing. Persistent scraping faults (Hillz starts paginating, the default filter changes to one lot or "featured" only, a CDN serves a stale partial page) are exactly the ones that repeat, so automatic acceptance is restricted:
-    - "2 agreeing runs" means **the same set of VINs**, not just the same count, on distinct days.
-    - **Never auto-accept below 10 cars.**
-    - **A count that looks like a page size** (10, 20, 24, 50, 100) is treated as a pagination failure, not a sale.
-    - **After acceptance, verify each car**: a car that vanished counts as sold only if it appears on `/cars/sold` or its detail page no longer shows it for sale; unverified cars stay missing and Lei is alerted. At most one extra request per car.
-    - `--accept-snapshot` lets Lei accept manually. Thresholds are configurable.
-    - On the accepting day: the previous suspicious run wrote nothing, so vanished cars are absent for the first time on the accepting run and are reported sold (after verification) a day later. That is expected.
+- **A sudden drop is accepted only manually**: fewer than 10 in-stock cars, or more than 30% below the last normal run, is suspicious (thresholds configurable). Persistent scraping faults (Hillz starts paginating, the default filter changes to "featured" only, a CDN serves a stale partial page) are exactly the ones that repeat, so automatic acceptance would easily let one through. There is no automatic acceptance:
+    - **New cars and price drops still go to the user**: a partial page can't create fake new cars or fake price drops — those are still real cars with real prices.
+    - **The delisted section is held back**: cars not seen this run stay missing, don't count toward "2 consecutive", and aren't reported as delisted.
+    - **Lei is alerted** and accepts with `--accept-snapshot` once satisfied; after that, vanished cars go through the sold verification above.
+    - A mass sale or transfer happens maybe once or twice a year, so one manual step is cheap.
 - **Observations and "reported" state are stored separately**:
     - Observations (each car's price, last-seen time, missing flag): **written on every normal run**.
     - "Reported to the user" state (which new cars, drops and sales she has been told about): **committed only after a successful send**, in the same database transaction as the "sent for date X" record.
-- **An abnormal run** writes neither, and doesn't count toward "absent twice → sold"; **the user gets no email that day**, only Lei is alerted (once the site is enabled, it also keeps yesterday's site rather than deploying).
-- **"Sold, please delete posts" lists only cars that were reported to her**: a car that never made it into an email (e.g. left out for a missing field) and then sells doesn't appear, so she isn't sent hunting for a post she never made.
+- **A page-level abnormal run** (0 cars or required keys missing) writes neither and doesn't count toward "2 consecutive"; **the user gets no email that day**, only Lei is alerted (once the site is enabled, it also keeps yesterday's site rather than deploying). A sudden drop is not in this class; see the previous item.
+- **"Delisted — please delete posts" lists only cars that were reported to her**: a car that never made it into an email (e.g. left out for a missing field) and then sells doesn't appear, so she isn't sent hunting for a post she never made.
 - **The daily-pick rotation position** is reported state too and is committed in the same transaction as the send log.
 - **SMTP failure**: observations are written but the reported state isn't, so tomorrow's email still reports today's new cars.
 - **Crash after sending, before committing**: since both are in one transaction, a rerun treats the email as unsent and may send it again; rare and acceptable.
@@ -176,10 +178,11 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
     - Optional: exterior and interior colour, transmission, drivetrain, Carfax link, etc. When empty, the whole line is omitted — never a blank line or "None".
     - **Placeholder values count as empty**: odometer 0, model year 0, or a price under $500 or over $500,000 (configurable).
     - **Title status is special**: omitted when empty; whenever it has a value it must be shown, with Rebuilt, Salvage etc. verbatim plus a Chinese explanation.
-    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `rebuilt|salvage|flood|lien|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted.
+    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted. **Strip the boilerplate shared by every car's description before scanning**: dealership boilerplate often says something like "free Carfax and lien search", which would otherwise match lien on every car and leave them all out.
     - **Prior use (rental, taxi, police) and out-of-province fields**, if the data has them, work like title status: shown whenever they have a value. BC's ad rules on these haven't been checked; the user should ask her manager.
     - StrictUndefined catches missing keys only, not null or empty strings, so the empty-value checks live in compliance.py.
 - **The mapping table reports new values**: when a field value isn't in the table, the post keeps the English and Lei is alerted to add it.
+- **Title-suffix parsing**: Hillz titles are inconsistent ("|DUAL MOTOR", "| No Accidents"), so suffix parsing is one shared function; "no accidents" matches `no\s*accidents?|accident[\s-]*free`, used by both the official post and the AI draft.
 - **"No Accidents" rule (dealership requirement)**: cars with no accidents say "No Accidents"; cars with accidents say nothing about accidents. Write it **only when the dealership data explicitly marks it** (currently the title suffix). **Never infer "no accidents" from the absence of accident information.** When in doubt, leave it out.
 - **Compliance footer**: price line (see 7.4), stock #, VIN, dealership name, Dealer #, address.
 - **Contact details by platform, always steering to text** (the user's spoken English is not fluent; a fluent colleague helps once customers come in): Marketplace and Kijiji versions list "Text/WhatsApp: <user's phone> · Call: <colleague name> <colleague phone>"; the Xiaohongshu version omits phone, WeChat and QR codes (Xiaohongshu treats these as off-platform solicitation) and says "DM for details". Wording lives in config `contact_cta`.
@@ -211,7 +214,7 @@ But a human publishes every post, so Codex copy is useful as a **reference** tha
 - **Claim list** lives in `templates/claims.yaml` (starter draft in `docs/drafts/claims.yaml`) and keeps growing. It covers condition and history (准新车 "almost new", 车况完美 "perfect condition", 保养记录齐全 "full service records", 女车主 "female owner", 很少开 "barely driven", 本地车 "local car", 无锈 "no rust", 无烟 "non-smoker", pets, dealer-serviced, certified, 九成新 "90% new", garage kept, ...); EV and Tesla (range, battery health, fast charging, FSD, Autopilot, self-driving); features (panoramic roof, leather, heated seats, backup camera, CarPlay, winter tires); commitments and freebies (送 "comes with", 包上牌 "registration included", warranty, free); finance and price talk (down payment, monthly payment, interest rate, zero down, special price, 捡漏 "steal", lowest price anywhere, price cut); and superlatives (最 "most", 第一 "number one", 顶级 "top-tier", 唯一 "only", 仅此一台 "just this one" — Xiaohongshu throttles absolute terms).
 - **Entries are `{pattern, field, allowed_values}`**: e.g. 四驱 (4WD) is backed only when drivetrain is AWD or 4WD. "Backed by data" becomes a lookup, and **unbacked is the default** (highlighted). 第一 needs exceptions for 第一次 / 第一台车.
 - **Codex lists its own claims**: besides the copy, the output must include `claims: [{text, field}]` mapping each claim to a data field; code checks each against the data. Not fully reliable, but cheap, and it complements the highlighting.
-- **The "no accidents" red line is by topic, not phrasing**: phrasings can never be listed in full (零事故, 没出过险, 非事故车, 原版原漆, 无泡水, accident-free, clean history, clean Carfax…). So unless the dealership data explicitly marks no accidents, the whole draft is suppressed whenever it **touches the topic at all**, matched by `事故|碰撞|撞|剐|蹭|刮|出险|理赔|ICBC|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|accident|collision|damage|carfax|history|clean|claim|rebuilt|salvage`. This will suppress many drafts; drafts are optional, so that's acceptable, but track the suppression rate and tune if it gets too high.
+- **The "no accidents" red line is by topic, not phrasing**: phrasings can never be listed in full (零事故, 没出过险, 非事故车, 原版原漆, 无泡水, accident-free, clean history, clean Carfax…). So unless the dealership data explicitly marks no accidents, the whole draft is suppressed whenever it **touches the topic at all**. Even when the dealership marks No Accidents, only "no accidents" wording itself is unlocked; other accident-topic claims such as 原版原漆 ("original paint") or "zero ICBC claims" are still highlighted (though the draft isn't suppressed), since no accidents ≠ never repainted ≠ no claims. The topic is matched by `事故|碰撞|撞|剐|蹭|刮|出险|理赔|ICBC|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|accident|collision|damage|carfax|history|clean|claim|rebuilt|salvage`. This will suppress many drafts; drafts are optional, so that's acceptable, but track the suppression rate and tune if it gets too high.
 - **Normalize before scanning**: convert traditional to simplified characters with OpenCC and lowercase everything first. Codex may write 出險 or 火燒 in traditional characters, which simplified patterns would miss.
 - **Structured input only**: make, model, year, mileage, colour, transmission, drivetrain, fuel, seats, category and the dealership's title suffix — **never the website's description text**, to avoid prompt injection.
 - **Invocation** (flags confirmed present in codex-cli 0.178.0): `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules -s read-only -C <empty temp dir> --output-schema schema.json -o out.json - < prompt.txt`. One batched call per day; Python re-validates the output per car and simply omits a car's draft if its entry is bad.
@@ -239,7 +242,7 @@ Every reply comes in Chinese and English, and **each English reply shows its Chi
 
 - Subject: `【今日车源 12/17】新到 3 台 · 降价 1 台 · 已售 2 台` ("Today's stock 12/17: 3 new · 1 price drop · 2 sold").
 - Opens with a posting schedule: 1–2 vehicles per slot; prepare Xiaohongshu posts during work hours and use the creator platform's scheduled publishing for 12:00 and 20:00; post to Marketplace and Kijiji directly during work hours.
-- Body order: new → back in stock → price drops (the email shows her old → new; posts show only the new price) → 3 daily picks (rotating through the longest-in-stock vehicles) → sold, please delete posts → (Phase 2) customers to contact today.
+- Body order: new → back in stock → price drops (the email shows her old → new; posts show only the new price) → 3 daily picks (rotating through the longest-in-stock vehicles) → delisted, please delete posts (labelled "Sold" or "Delisted") → (Phase 2) customers to contact today.
 - Posts and replies sit in `white-space: pre-wrap` blocks so long-press copy keeps line breaks; font ≥ 16px.
 - Photos as attachments, named `<stock#>_<n>.jpg`. New and price-drop vehicles get the first 9 (a Xiaohongshu 3×3 grid); daily picks get the first 3; long edge 1280px. **Total attachments ≤ 17MB** (~23MB after base64, under Gmail's 25MB); overflow vehicles get only the cover photo, with a note that the rest follow tomorrow.
 - **Photo cache keyed by VIN (or `id`) plus a hash of the image URL**, not stock #, so a renumbered car never gets the wrong photos.
@@ -295,7 +298,7 @@ The dealership's website is English-only, which is hard going for Chinese-speaki
 | --- | --- | --- |
 | M0 Environment (~30 min) | VM, dedicated Unix user, venv, dedicated Gmail (2FA on, app password), `.env` mode 600 | Test email arrives |
 | M0.5 Data checks (~30 min) | Every open item in section 5, plus: is `sell_price` a discounted finance price? | Each item has an answer, written back into this proposal |
-| M1 Scrape & diff core (~1.5–2 h) | robots.txt, parsing, VIN-or-id matching, SQLite, new / sold / price drop, "2 consecutive" counted by distinct days, two-level sanity checks and the sudden-drop acceptance rule (same VIN set, page-size detection, per-car sold verification), observations separate from reported state, `--bootstrap`, `--accept-snapshot`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → new; raise a price → price drop; simulated abnormal run writes nothing; simulated send failure → reported again next day; simulated sudden drop accepted only after the same VIN set on 2 distinct days, with unverified cars kept missing; two same-day runs never mark a car sold |
+| M1 Scrape & diff core (~1.5–2 h) | robots.txt, parsing, VIN-or-id matching, SQLite, new / delisted / sold (positive evidence, with control check) / price drop, "2 consecutive" counted by distinct days, page-level abnormal runs, holding back the delisted section on a sudden drop until manual acceptance, observations separate from reported state, `--bootstrap`, `--accept-snapshot`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → new; raise a price → price drop; simulated abnormal run writes nothing; simulated send failure → reported again next day; simulated sudden drop → new cars and price drops still sent, delisted section held back until `--accept-snapshot`; all detail pages returning 404 → nothing reported sold and Lei alerted; two same-day runs never mark a car sold |
 | M1.5 Rare cases (~1 h) | Back in stock, now priced, listing vs sold-page conflict, VIN/id disagreement alert, absent-once-then-back stays silent | One test per case |
 | M2 Details & posts (~2 h, after Lei prepares the mapping table, hashtag whitelist and `replies.yaml`) | Daily detail re-fetch, photo cache, mapping table (new-value alerts), sentence library (with test), hashtag whitelist, category priority, title formula, required/optional fields, placeholder values, empty-value checks, title-status conflict check, price line (totals everywhere), doc-fee check, canned replies (with fallbacks for missing fields) | Facts checked line by line on 3 real cars; set a required field to an empty string → car left out and Lei alerted; set an optional field to null → that line disappears cleanly; a car whose description says rebuilt but whose title status is empty is left out; a car without a Carfax link gets the fallback reply |
 | M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, OpenCC normalization, `claims.yaml` (`{pattern, field, allowed_values}`), suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, suppression-rate tracking, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
@@ -360,13 +363,13 @@ diff:
   min_price_drop: 100
   abnormal_min_count: 10
   abnormal_drop_ratio: 0.3
-  accept_after_runs: 2         # accept a lower count after this many runs (distinct days) with the same VIN set
   min_hours_between_runs: 20   # minimum gap for two observations to count as "2 consecutive"
-  page_size_counts: [10, 20, 24, 50, 100]   # counts equal to these are treated as pagination failures
+  control_check_cars: 3        # listed cars whose detail pages are spot-checked before verifying sales
 fields:
   min_valid_price: 500
   max_valid_price: 500000
-  title_conflict_regex: "rebuilt|salvage|flood|lien|out of province"
+  title_conflict_regex: "\\brebuilt\\b|\\bsalvage\\b|\\bflood|\\blien\\b|out of province"   # strip shared boilerplate before scanning
+  no_accident_suffix_regex: "no\\s*accidents?|accident[\\s-]*free"
 email:
   to: ["<Lei's email>"]        # add the user after M4
   alert_to: ["<Lei's email>"]
@@ -426,7 +429,8 @@ schedule_tz: America/Vancouver
 | Site goes stale | Sold cars still listed | "Updated <date>" banner; alert Lei after 2 days without an update; site deploy doesn't depend on the email |
 | Domain changed later | Every link in existing posts breaks | Choose the domain before posting links |
 | Past deployments keep old phone numbers | Old numbers stay visible | Periodically delete old deployments via the API |
-| Dealership sells many cars at once | Tool flags it abnormal and freezes | Accept after 2 agreeing runs; `--accept-snapshot` override |
+| Dealership sells many cars at once | Delisted section held back | New cars and price drops still sent; Lei accepts with `--accept-snapshot` |
+| Site redesign breaks every detail page | Every car wrongly reported sold | 404s and error pages aren't evidence; a failed control check stops verification and alerts Lei |
 | Dealership objects to photo use or a personal page | Site must change or come down | Mention it to the manager before launch; name the dealership clearly; never imitate its website |
 
 ## 12. Alternatives rejected
@@ -457,11 +461,11 @@ schedule_tz: America/Vancouver
 - [ ] Must ads mention prior use (rental, taxi, police) or out-of-province history? (ask the manager)
 - [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
 
-## 14. Review focus (round 4)
+## 14. Review focus (round 5)
 
-1. **Sudden-drop acceptance**: is same VIN set + page-size detection + per-car verification enough, or should acceptance simply be manual only?
-2. **`docs/drafts/claims.yaml` starter draft**: are the structure and coverage sensible?
-3. Once the M0.5 data checks are done, do the field names in section 5 and 7.3 need adjusting?
+1. **Delisted vs sold** (7.1): cars without positive evidence are labelled "Delisted" but still flagged for post deletion — is this compromise sound?
+2. The revised `docs/drafts/claims.yaml`.
+3. Field-name adjustments after M0.5, and how to strip the shared description boilerplate.
 
 ## 15. Review log
 
@@ -500,5 +504,12 @@ schedule_tz: America/Vancouver
 - "New" redefined as matching no known VIN or id (7.1).
 - Accident-topic regex extended; OpenCC and lowercase normalization; suppression-rate tracking; `claims.yaml` restructured as `{pattern, field, allowed_values}` with a starter draft; allow-list strips only the idiom text (7.3, 7.5, `docs/drafts/claims.yaml`).
 - 7.4 now cites the VSA consumer self-help page (the reviewer had not verified this claim; Claude checked it on the VSA page).
+
+**Round 4 (Claude Code, 2026-12-17)** — adopted:
+
+- Sudden drops accepted manually only: automatic acceptance removed (`accept_after_runs`, page-size counts, VIN-set comparison); on a drop, new cars and price drops still go out, only the delisted section waits for `--accept-snapshot` (7.2).
+- "Sold" requires positive evidence (`/cars/sold` or detail data); 404s and error pages don't count; a control check runs first (7.1). Claude's addition: cars absent on two distinct days without evidence are labelled "Delisted" and still flagged for post deletion, so an unreliable sold page can't leave stale posts up forever.
+- `claims.yaml` rewritten: numbers, years and colours added; a No Accidents mark unlocks only no-accidents wording; shared suffix function with a broader regex; false positives fixed (电动, 雪地, range, deal, 最, ...); `\b` on English patterns; new families (trim level, performance, safety, reliability, recent service, financing approval, local price slang, urgency, superlatives); one matcher schema (`values` / `regex` / `min`); exceptions blanked with same-length filler so highlight positions stay correct (7.5, `docs/drafts/claims.yaml`).
+- Title-status conflict scan strips shared description boilerplate first; `lien` gets word boundaries (7.3).
 
 **Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.
