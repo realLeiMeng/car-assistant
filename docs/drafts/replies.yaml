@@ -186,5 +186,5 @@ general:
 #    The FINANCING menu has no href in the saved page. Please find the application URL and put it in
 #    config (dealer.finance_url); until then finance uses its fallback.
 #    Lei 2026-12-17：明天确认。Lei will confirm on 2026-12-18.
-# 2. 价格 on request 的车，available 回复里 {price_line} 是 "价格请咨询"，读起来是否自然？
-#    For price-on-request cars, does "{price_line}" = "Please ask for the price" read naturally in `available`?
+# 2. 价格 on request 的车，available 回复里 {price_line} 用 "价格请咨询" / "Please ask for the price"：
+#    Lei 2026-12-17 确认可以。Confirmed fine by Lei on 2026-12-17.
