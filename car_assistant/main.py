@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import config, report, store
+from .posts import Builder
 from .fetch import HttpFetcher, Response
 from .run import BaselineExists, NoBaseline, run
 
@@ -28,7 +29,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--bootstrap", action="store_true", help="first run: build the baseline only")
     p.add_argument("--accept-snapshot", action="store_true", help="accept today's lower car count as real")
     p.add_argument("--dry-run", action="store_true", help="print the report; write nothing to the database")
-    p.add_argument("--listing-file", help="use a saved listing page instead of fetching (no sold check)")
+    p.add_argument("--listing-file", help="use a saved listing page instead of fetching (no sold check, no photos)")
+    p.add_argument("--no-photos", action="store_true", help="skip detail pages and photo downloads")
     args = p.parse_args(argv)
 
     cfg = config.load(args.config)
@@ -46,9 +48,11 @@ def main(argv: list[str] | None = None) -> int:
         f = cfg["fetch"]
         fetcher = HttpFetcher(f["user_agent"], f["min_interval_s"], f["retries"], f["backoff_s"], f["timeout_s"])
 
+    builder = Builder(cfg, fetcher, photos=not (args.no_photos or args.listing_file or args.dry_run))
+
     def deliver(result) -> None:
-        # M1 stand-in for the M3 email: print the report.
-        print(report.render(result, cfg["dealer"]["domain"]))
+        # Stand-in for the M3 email: print the report.
+        print(report.render(result, cfg["dealer"]["domain"], builder.general_replies()))
 
     try:
         result = run(
@@ -61,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
             deliver=None if args.bootstrap else deliver,
             verify=not args.listing_file,
             evidence_dir=None if args.dry_run else cfg["paths"]["evidence_dir"],
+            build=None if args.bootstrap else builder,
         )
     except (NoBaseline, BaselineExists) as e:
         print(f"error: {e}", file=sys.stderr)

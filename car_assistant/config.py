@@ -9,6 +9,41 @@ import yaml
 DEFAULTS: dict = {
     "dealer": {
         "domain": "motorone.ca",
+        "name": "Motor One Auto Sales",
+        "address": "128-8571 Alexandra Rd, Richmond, BC V6X 1C3",
+        "dl_number": "41711",            # Dealer # published on the dealership's own website
+        "doc_fee": 699,
+        "doc_fee_regex": r"Doc Fee:\s*\$([\d,]+)|\$([\d,]+)\s*documentation fee",
+        "hours": {"mon_sat": "10:00–18:00", "sun": "11:00–17:00"},
+        "price_style": "all_in",         # all_in | plus_fees (proposal 7.4; manager to confirm)
+        "finance_url": "",               # dealership finance application; empty -> fallback reply
+        "image_base": "https://hillzcdn.ca",
+    },
+    "salesperson": {"name_zh": "", "name_en": "", "phone_text": ""},
+    "call_contact": {"name": "", "phone": ""},
+    "contact_cta": {
+        "en": "Message me here · Text/WhatsApp: {phone_text} · Call: {call_name} {call_phone}",
+        "en_single": "Message me here · Text/WhatsApp/Call: {phone_text}",
+        "en_no_phone": "Message me here",
+        "xhs": "私信咨询",
+    },
+    "posts": {
+        "area_zh": "大温",                # first word of the Chinese title
+        "max_photos": 9,
+        "title_selling_points": 2,       # at most this many suffix words in the Chinese title
+        "alternatives": 3,               # in-stock suggestions in the "car is gone" reply
+    },
+    "site": {
+        "category_priority": ["Electric", "Luxury", "Family SUVs & 7-Seaters", "Under $10k", "General"],
+        # prices always use the fee-inclusive total; Family matches SUVs or cars with min_seats or more
+        "categories": [
+            {"zh": "一万以下代步车", "en": "Under $10k", "max_total": 10000, "leadins": "commuter"},
+            {"zh": "家用 SUV 和七座", "en": "Family SUVs & 7-Seaters", "body_types": ["SUV"], "min_seats": 7,
+             "leadins": "family"},
+            {"zh": "电车", "en": "Electric", "fuel_types": ["Electric"], "leadins": "electric"},
+            {"zh": "豪华车", "en": "Luxury", "makes": ["Mercedes-Benz", "BMW", "Audi", "Lexus", "Porsche",
+             "Land Rover", "Tesla", "Bentley"], "min_total": 50000, "leadins": "luxury"},
+        ],
     },
     "fetch": {
         # Generic, honest client name; never put personal details here.
@@ -28,10 +63,14 @@ DEFAULTS: dict = {
     "fields": {
         "min_valid_price": 500,
         "max_valid_price": 500000,
+        "title_conflict_regex": r"\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province",
+        "no_accident_suffix_regex": r"no\s*(reported\s*)?accidents?|accident[\s-]*free",
     },
     "paths": {
         "db": "data/car.db",
         "evidence_dir": "data/evidence",
+        "photo_dir": "data/photos",
+        "templates_dir": "templates",
     },
     "schedule_tz": "America/Vancouver",
 }

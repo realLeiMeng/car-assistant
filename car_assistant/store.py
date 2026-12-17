@@ -37,7 +37,9 @@ CREATE TABLE IF NOT EXISTS vehicles (
     -- reported state: changed only after a successful send
     reported_known INTEGER NOT NULL DEFAULT 0,
     reported_price INTEGER,
-    reported_state TEXT
+    reported_state TEXT,
+    facts_json TEXT,               -- latest whitelisted listing fields (hillz._facts), for posts
+    last_leadin TEXT               -- lead-in last sent for this car, to avoid back-to-back repeats
 );
 CREATE INDEX IF NOT EXISTS vehicles_listing_id ON vehicles(listing_id);
 
@@ -64,6 +66,10 @@ def connect(path: str | Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(vehicles)")}
+    for col in ("facts_json", "last_leadin"):   # databases created by M1
+        if col not in cols:
+            conn.execute(f"ALTER TABLE vehicles ADD COLUMN {col} TEXT")
     return conn
 
 

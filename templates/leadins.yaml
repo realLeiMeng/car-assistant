@@ -1,0 +1,93 @@
+# 引导语句库初稿（待 Lei 审核）
+# Lead-in sentence library, starter draft (pending Lei's review)
+#
+# 规则 / Rules:
+# - 只讲场景和适合的人，不对车况、配置、能力、油耗、空间做任何说法。
+#   Use cases and audiences only; no claims about condition, features, capability, fuel economy or space.
+# - 不写数量和规格、颜色、年份。"一家人""第一台车""第一次"这类日常用语里的"一"不算数量（见 allow_idioms）。
+#   No quantities or specs, colours or years. 一 in everyday phrases like 一家人 / 第一台车 / 第一次 is not a quantity (see allow_idioms).
+# - tests/ 里有测试：用 templates/claims.yaml 扫描本文件，allow_idioms 里的词组除外。
+#   A test scans this file against templates/claims.yaml, excluding allow_idioms.
+# - 审过之后复制到 templates/leadins.yaml；以后从 AI 参考文案里挑好句子，审过再补进来。
+#   After review, copy to templates/leadins.yaml; later, add good lines harvested from AI reference drafts after review.
+
+commuter:   # 一万以下代步车 / Under $10k
+  - zh: "刚落地温哥华、需要一台车先跑起来的朋友，可以来看看这台。"
+    en: "Just landed in Vancouver and need a car to get going? Come take a look."
+  - zh: "上学、上班、买菜，日常出行可以考虑这台。"
+    en: "Worth considering for school, work and grocery runs."
+  - zh: "预算有限也想有自己的车？这台值得一看。"
+    en: "On a budget but want your own wheels? This one is worth a look."
+  - zh: "留学生和新移民的第一台车，可以从这里开始。"
+    en: "A good place to start for a student's or newcomer's first car."
+  - zh: "不想挤公交了？来试驾一下。"
+    en: "Tired of the bus? Come in for a test drive."
+  - zh: "适合在列治文和温哥华市区日常通勤。"
+    en: "Suits everyday commuting around Richmond and Vancouver."
+
+family:     # 家用 SUV 和七座 / Family SUVs & 7-Seaters
+  - zh: "带娃出门、周末采购，一家人用车的选择。"
+    en: "For school pickups, weekend shopping and getting the whole family around."
+  - zh: "周末带家人出去走走，可以考虑这台。"
+    en: "Weekend outings with the family? Worth considering."
+  - zh: "家里添了成员、想换一台家用车的朋友，可以来看看。"
+    en: "Growing family and thinking about a new family car? Come have a look."
+  - zh: "接送孩子上学、上兴趣班，日常家用的选择。"
+    en: "A daily option for school runs and after-school activities."
+  - zh: "一家人一起来看车、一起试驾，欢迎预约。"
+    en: "Bring the whole family to see it and take it for a spin. Book a visit anytime."
+  - zh: "想要一台全家都能用的车，可以从这台开始看。"
+    en: "Looking for one car the whole family can use? Start here."
+
+electric:   # 电车 / Electric
+  - zh: "想试试电车的朋友，欢迎来体验一下。"
+    en: "Curious about going electric? Come try it out."
+  - zh: "在家充电、出门就走，适合有充电条件的朋友。"
+    en: "Charge at home and go — a fit if you have a place to plug in."
+  - zh: "第一次开电车？来店里试驾，有问题都可以问。"
+    en: "First time driving electric? Test drive with us and ask us anything."
+  - zh: "通勤族换电车，可以先来试一试。"
+    en: "Commuters thinking of switching to electric can start with a test drive here."
+  - zh: "对电车感兴趣但还在犹豫？先来看看再说。"
+    en: "Interested in an EV but still deciding? Come see it first."
+  - zh: "想了解电车日常怎么用，欢迎来店里聊聊。"
+    en: "Want to know what daily life with an EV is like? Drop by and chat."
+
+luxury:     # 豪华车 / Luxury
+  - zh: "想犒劳一下自己的朋友，可以来看看这台。"
+    en: "Ready to treat yourself? Come take a look at this one."
+  - zh: "喜欢这个品牌很久了？现在可以来试驾。"
+    en: "Been eyeing this brand for a while? Now's your chance to test drive."
+  - zh: "商务接待、日常出行都合适的一台。"
+    en: "Works for business and everyday driving alike."
+  - zh: "想换一台心仪品牌的车，欢迎预约看车。"
+    en: "Looking to step up? Book a viewing anytime."
+  - zh: "二手入手心仪品牌，来店里慢慢看。"
+    en: "Get into the brand you've wanted, pre-owned. Take your time and look around."
+  - zh: "喜欢的话，欢迎约个时间来试驾。"
+    en: "If it catches your eye, book a time to test drive."
+
+general:    # 不属于以上分类时使用 / Fallback when no category fits
+  - zh: "感兴趣的话，欢迎私信或预约看车。"
+    en: "Interested? Message me or book a viewing."
+  - zh: "照片之外的细节，欢迎来店里看。"
+    en: "Come by anytime to see the details in person."
+  - zh: "欢迎来店试驾，有问题随时问我。"
+    en: "You're welcome to test drive it, and ask me anything."
+  - zh: "想看更多车的话，也可以问我。"
+    en: "Want to see more options? Just ask."
+  - zh: "看中了可以先约时间，到店直接试驾。"
+    en: "Like it? Book a time and test drive it when you arrive."
+  - zh: "这台车的更多信息，私信我就好。"
+    en: "Message me for more on this car."
+
+allow_idioms:   # 含"一"但不表示数量的日常用语 / everyday phrases containing 一 that are not quantities
+  - 一家人
+  - 一台
+  - 一下
+  - 一起
+  - 第一台车
+  - 第一次
+  - 值得一看
+  - 试一试
+  - 二手        # 指二手车，不是数量 / means pre-owned, not a quantity

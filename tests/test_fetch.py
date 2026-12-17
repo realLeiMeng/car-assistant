@@ -53,7 +53,7 @@ def fetcher(script):
 class Retries(unittest.TestCase):
     def test_success_first_try(self):
         f, http, _ = fetcher([200])
-        self.assertEqual(f.get("https://x/cars"), Response(200, "ok"))
+        self.assertEqual(f.get("https://x/cars"), Response(200, "ok", b"ok"))
         self.assertEqual(http.calls, 1)
 
     def test_4xx_is_never_retried(self):

@@ -1,0 +1,193 @@
+# 字段值中文映射表初稿（待 Lei 审核）——事实块、标题卖点词、Dealer highlights 用
+# Field-value → Chinese mapping, starter draft (pending Lei's review) — used by the fact block,
+# title selling-point words and the Dealer highlights line (proposal 7.3)
+#
+# 规则 / Rules
+# - 只映射，不翻译：表里没有的值保留英文原文，并告警 Lei 补表。不用任何 LLM 翻译。
+#   Map, don't translate: unmapped values stay in English and Lei is alerted. No LLM translation.
+# - 匹配前：去首尾空白、合并空格、不区分大小写。Match after trimming, collapsing spaces, case-insensitive.
+# - 值来自 M0.5 保存的真实数据（2026-12-17，Motor One 50 台车），以及网站筛选项里的完整列表。
+#   Values come from the real M0.5 data (2026-12-17, 50 Motor One cars) plus the site's full facet lists.
+# - 审过之后复制到 templates/mapping.yaml。After review, copy to templates/mapping.yaml.
+# - 带 ⚠ 的条目措辞要特别仔细审：译错就是实质性误导。Entries marked ⚠ need the most careful review.
+
+# ---------------------------------------------------------------- make
+# 规范写法（7.3 字段规范化）：比较时不分大小写、忽略空格和连字符。TOYOTA → Toyota，Mercedes Benz → Mercedes-Benz。
+# 不在表里的品牌保留原文并告警 Lei 补表。Canonical spellings; compared ignoring case, spaces and hyphens.
+make: [Acura, Alfa Romeo, Audi, Bentley, BMW, Buick, Cadillac, Chevrolet, Chrysler, Dodge, Fiat, Ford, Genesis,
+       GMC, Honda, Hummer, Hyundai, Infiniti, Jaguar, Jeep, Kawasaki, Kia, Land Rover, Lexus, Lincoln, Maserati,
+       Mazda, Mercedes-Benz, MINI, Mitsubishi, Nissan, Polestar, Porsche, Ram, Rivian, smart, Subaru, Tesla,
+       Toyota, Volkswagen, Volvo]
+
+# ---------------------------------------------------------------- colours
+# exterior_color.name / interior_color.name 是规范化的颜色名（真实数据只有下面这些）。
+# claims.yaml 的颜色正则由这里的中文值生成（7.5）。
+# exterior_color.name / interior_color.name are canonical names; claims.yaml's colour pattern is generated from these zh values.
+colour:
+  White: 白色          # 外观 16，内饰 1
+  Black: 黑色          # 外观 14，内饰 36
+  Gray: 灰色           # 外观 9，内饰 4
+  Grey: 灰色
+  Silver: 银色         # 外观 4
+  Blue: 蓝色           # 外观 3，内饰 1
+  Red: 红色            # 外观 2，内饰 2
+  Yellow: 黄色         # 外观 2
+  Beige: 米色          # 内饰 4
+  Brown: 棕色          # 内饰 1
+  Tan: 浅棕色
+  Green: 绿色
+  Orange: 橙色
+  Gold: 金色
+  Purple: 紫色
+  Burgundy: 酒红色
+  Maroon: 酒红色
+
+# ---------------------------------------------------------------- transmission
+# 用 Vehicle.Transmission.name（5.2）。网站筛选项里的 16 个值全部列出。
+transmission:
+  Automatic: 自动挡
+  Manual: 手动挡
+  2 Speed Automatic: 2 速自动挡
+  3 Speed Automatic: 3 速自动挡
+  4 Speed Automatic: 4 速自动挡
+  5 Speed Automatic: 5 速自动挡
+  6 Speed Automatic: 6 速自动挡
+  7 Speed Automatic: 7 速自动挡
+  8 Speed Automatic: 8 速自动挡
+  9 Speed Automatic: 9 速自动挡
+  10 Speed Automatic: 10 速自动挡
+  3 Speed Manual: 3 速手动挡
+  4 Speed Manual: 4 速手动挡
+  5 Speed Manual: 5 速手动挡
+  6 Speed Manual: 6 速手动挡
+  7 Speed Manual: 7 速手动挡
+
+# ---------------------------------------------------------------- drivetrain
+# 保留英文缩写，客户在官网上看到的也是这个。Keep the English abbreviation the customer sees on the website.
+drivetrain:
+  AWD: 全轮驱动（AWD）
+  4X4: 四轮驱动（4X4）
+  4WD: 四轮驱动（4WD）
+  FWD: 前轮驱动（FWD）
+  RWD: 后轮驱动（RWD）
+  # "automatic" 等非驱动方式的值按空值处理（7.3），不在这里映射。
+  # Non-drivetrain values such as "automatic" are treated as empty (7.3), not mapped here.
+
+# ---------------------------------------------------------------- body
+# 真实数据里的 9 种，加上乘用车常见的几种。网站筛选项共 92 种（含拖车、船等），不需要全列。
+body:
+  SUV: SUV
+  Sedan: 轿车
+  Coupe: 双门轿跑
+  Hatchback: 两厢车
+  Minivan: MPV
+  Wagon: 旅行车
+  Pickup Truck: 皮卡
+  Passenger Van & Bus: 客车
+  Motorcycle: 摩托车
+  Convertible: 敞篷车
+  Crossover: 跨界车
+  Cargo Van: 厢式货车
+  Truck: 卡车
+
+# ---------------------------------------------------------------- fuel
+fuel:
+  Gasoline: 汽油          # 37
+  Gasoline Fuel: 汽油     # 10，与 Gasoline 视为同一个值（7.3）
+  Electric: 纯电          # 2
+  Flex Fuel Capability: 汽油（可用 E85 灵活燃料）   # 1
+  Hybrid: 油电混动
+  Plug-in Hybrid: 插电混动  # Hillz 的拼写待确认（5.4）/ spelling unconfirmed
+  Diesel: 柴油
+
+# ---------------------------------------------------------------- title status ⚠
+# 永远显示英文原文 + 中文解释（7.3）。中文解释按 BC 省 ICBC 的定义写，Lei 务必核对。
+# Always shown as the English original plus a Chinese explanation (7.3). Explanations follow
+# BC/ICBC definitions — Lei must verify them.
+# Clean 的解释必须写明"不代表无事故"：clean title 只说明产权没有品牌标记，车仍可能出过事故。
+# Clean's explanation must say it doesn't mean accident-free: a clean title only means no brand on the title.
+title_status:
+  Clean: "Clean（产权无 Rebuilt / Salvage 等标记；不代表没有出过事故）"          # ⚠ 48
+  Rebuilt: "Rebuilt（曾被保险公司判定为全损，修复后通过检验、重新登记上路）"      # ⚠ 1（2016 smart Fortwo）
+  Salvage: "Salvage（被保险公司判定为全损，尚未修复通过检验，不能登记上路）"     # ⚠
+  Non-Repairable: "Non-Repairable（被判定为不可修复，只能拆件，不能再登记上路）"  # ⚠
+
+# ---------------------------------------------------------------- title suffix segments
+# 车行车名后缀里 "|" 分隔的片段（7.3 标题解析之后）。真实数据共 77 种片段，下面覆盖了能映射的。
+# Segments of the dealership's title suffix after 7.3 parsing; the real data has 77 distinct ones.
+#
+# title: true —— 可以进中文标题的卖点词（标题最多取 1–2 个，按本表顺序取第一个命中的）。
+#                May appear in the Chinese title (at most 1–2, first matches in this order).
+# 其余片段只出现在 "Dealer highlights" 一行。Others appear only on the Dealer highlights line.
+# 后缀是车行自己的话，原样引用、不由本工具核实（7.3）；里程、颜色、变速箱、驱动等会和字段交叉核对。
+# Suffixes are the dealership's own words, quoted, not verified by the tool (7.3), except the cross-checked fields.
+suffix:
+  # ⚠ 事故措辞：一字不差地对应车行原文，不升级（7.3）。Map each wording exactly; never upgrade it.
+  - {match: "no accidents?", zh: 无事故, title: true}                # NO ACCIDENT ×7, No Accident, No Accidents
+  - {match: "no reported accidents?", zh: 无报告事故, title: true}    # ⚠ weaker claim: not 无事故
+  - {match: "accident[\\s-]*free", zh: 无事故, title: true}
+  - {match: "one owner", zh: 一手车, title: true}                     # ×8
+  - {match: "clean title", zh: "Clean Title（产权无品牌标记）"}        # ×4 —— 见 title_status.Clean 的说明
+  - {match: "low (mileage|km)", zh: 低里程, title: true}              # ×3
+  - {match: "(7 seats|7 seater)", zh: 七座, title: true}              # ×5
+  - {match: "8-passenger", zh: 八座, title: true}
+  - {match: "dual motor", zh: 双电机, title: true}
+  - {match: "awd", zh: 全驱}
+  - {match: "4x4", zh: 四驱}
+  - {match: "quattro awd", zh: quattro 全驱}
+  - {match: "4matic awd", zh: 4MATIC 全驱}
+  - {match: "4-door", zh: 四门}
+  - {match: "2-door hardtop", zh: 双门硬顶}
+  - {match: "automatic", zh: 自动挡}
+  - {match: "manual", zh: 手动挡}
+  - {match: "turbo", zh: 涡轮增压}
+  - {match: "navigation", zh: 导航}
+  - {match: "hud", zh: 抬头显示（HUD）}
+  - {match: "360 camera", zh: 360 度全景影像}
+  - {match: "apple car ?play", zh: Apple CarPlay}
+  - {match: "heated steering wheel", zh: 方向盘加热}
+  - {match: "heated front seats", zh: 前排座椅加热}
+  - {match: "panoramic sunroof", zh: 全景天窗, title: true}
+  - {match: "power sunroof", zh: 电动天窗}
+  - {match: "power liftgate", zh: 电动尾门}
+  - {match: "dual power sliding doors", zh: 双侧电动滑门, title: true}
+  - {match: "rear climate control", zh: 后排独立空调}
+  - {match: "rear entertainment screen", zh: 后排娱乐屏}
+  - {match: "le?a?ther seats?", zh: 真皮座椅}                        # 原文拼错 "LETHER SEAT"
+  - {match: "sport wheels", zh: 运动轮毂}
+  - {match: "m package", zh: M 运动套件, title: true}
+  - {match: "factory john cooper works package", zh: 原厂 John Cooper Works 套件, title: true}
+  - {match: "tech group & alpine audio", zh: Tech 科技套件和 Alpine 音响}
+  - {match: "bose audio", zh: Bose 音响}
+  - {match: "harman kardon", zh: 哈曼卡顿音响}
+  - {match: "beats speaker", zh: Beats 音响}
+  - {match: "with abs", zh: 带 ABS}
+  - {match: "luxury suv", zh: 豪华 SUV}
+  - {match: "sporty hatchback", zh: 运动型两厢车}
+  - {match: "german-imported exhaust", zh: 德国进口排气}
+  - {match: "red interior", zh: 红色内饰}
+  - {match: "twin sunroofs", zh: 双天窗}                               # Alphard（车型字段里的 "v Twin Sunroofs"）
+
+# 故意不映射、保留英文、不告警的片段（产品名等）。Left in English on purpose; no alert.
+suffix_keep_english:
+  - "designo Carbon Fibre"
+  - "DIABLO™ SUPERCORSA SC – V3 Tire"
+  - "Obsidian Black Metallic"
+  - "MANHART MH6 700 Widebody"
+
+# 有数字的片段用模板，不逐条列。{n} 是原文数字，不改写。
+# Segments with numbers use templates; {n} is the original number, never rewritten.
+suffix_patterns:
+  - {match: "only\\s*([\\d,]+)\\s*km", zh: "仅 {1} 公里", title: true}   # Only 25,577 KM —— 和 odometer 交叉核对
+  - {match: "low km-?only\\s*([\\d,]+)\\s*km", zh: "低里程，仅 {1} 公里", title: true}
+  - {match: "([\\d,]+)\\s*km", zh: "{1} 公里"}                            # 17,199 km / 62554km
+  - {match: "(\\d+)\\s*hp", zh: "{1} 马力"}                               # 700 HP
+  - {match: "(\\d\\.\\d)l( v\\d+)?", zh: "{0}"}                            # 3.5L V6：原样保留
+  - {match: "(white|black|gray|grey|silver|blue|red|yellow|beige|brown) on (white|black|gray|grey|silver|blue|red|yellow|beige|brown)",
+     zh: "{colour:1}车身，{colour:2}内饰"}                                 # Black on Beige → 黑色车身，米色内饰；和颜色字段交叉核对
+
+# ---------------------------------------------------------------- notes for Lei
+# 1. 标题解析的"去掉开头单个字母"规则（7.3，v9 修正）会误伤宝马的 "M PACKAGE" / "M package"（2 台车）。
+#    建议只去掉开头的单个小写字母加空格（Alphard 的 "v Twin Sunroofs"），区分大小写。
+#    The junk-prefix rule would turn BMW's "M PACKAGE" into "PACKAGE" (2 cars). Strip only a single
+#    lowercase letter plus a space, case-sensitive.

@@ -29,15 +29,46 @@ def subject(result: RunResult) -> str:
     return f"【今日车源 {mm_dd}】" + " · ".join(parts)
 
 
-def render(result: RunResult, domain: str) -> str:
+def _indent(text: str, pad: str = "      ") -> list[str]:
+    return [pad + line if line else "" for line in text.split("\n")]
+
+
+def _post_block(post) -> list[str]:
+    """Posts and replies under an event (M2). The M3 email lays these out properly."""
+    out: list[str] = []
+    if hasattr(post, "xhs"):
+        out += ["    ── 小红书 Xiaohongshu ──", *_indent(post.xhs), "",
+                "    ── Marketplace / Kijiji ──", *_indent(post.marketplace), "",
+                "    Marketplace / Kijiji fields: " + " · ".join(post.checklist)]
+        if post.photos:
+            out.append(f"    Photos: {len(post.photos)} in {post.photos[0].parent}")
+        out.append("    Replies:")
+        for name, r in post.replies.items():
+            out += [f"      [{name}]", *_indent(r["zh"], "        "), *_indent(r["en"], "        "),
+                    *_indent("（意思：" + r["en_meaning"] + "）", "        ")]
+        out.append("")
+    elif hasattr(post, "reply"):
+        r = post.reply
+        out += ["    Reply if a customer asks about it:", *_indent(r["zh"], "        "), *_indent(r["en"], "        "),
+                *_indent("（意思：" + r["en_meaning"] + "）", "        "), ""]
+    return out
+
+
+def render(result: RunResult, domain: str, general: dict | None = None) -> str:
     base = f"https://{domain}"
-    out = [subject(result), "", "Prices are the website price, before the doc fee (posts come in M2).", ""]
+    has_posts = any(e.post is not None for e in result.events)
+    note = ("Event lines show the website price before the doc fee; posts and replies use the fee-inclusive total."
+            if has_posts else "Prices are the website price, before the doc fee.")
+    out = [subject(result), "", note, ""]
 
     def section(title: str, kinds: tuple[str, ...], fmt) -> None:
         items = [e for e in result.events if e.kind in kinds]
         if items:
             out.append(f"{title} ({len(items)})")
-            out.extend(f"  - {fmt(e)}" for e in items)
+            for e in items:
+                out.append(f"  - {fmt(e)}")
+                if e.post is not None:
+                    out.extend(_post_block(e.post))
             out.append("")
 
     section("New", (NEW,), lambda e: f"{_line(e.car, base)} · {_money(e.new_price)}")
@@ -58,4 +89,10 @@ def render(result: RunResult, domain: str) -> str:
         out += ["Some cars are missing from today's listing; the delisted section is held back until Lei checks.", ""]
     if not result.events:
         out += ["No changes today.", ""]
+    if general:
+        out.append("General replies")
+        for name, r in general.items():
+            out += [f"  [{name}]", *_indent(r["zh"], "    "), *_indent(r["en"], "    "),
+                    *_indent("（意思：" + r["en_meaning"] + "）", "    ")]
+        out.append("")
     return "\n".join(out)

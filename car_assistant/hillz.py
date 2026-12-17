@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 NEXT_DATA_RE = re.compile(r'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>', re.S)
 ODOMETER_UNITS = {1: "mi", 2: "km"}
@@ -31,6 +31,7 @@ class Listing:
     call_for_price: bool
     odometer: int | None
     odometer_unit: str | None  # "km" or "mi"; None if the type is unknown
+    facts: dict = field(default_factory=dict)  # whitelisted raw fields for posts (see _facts)
 
 
 def extract_next_data(html: str) -> dict:
@@ -56,6 +57,41 @@ def _int(value) -> int | None:
     if isinstance(value, (int, float)):
         return int(value)
     return None
+
+
+def _name(obj) -> str | None:
+    return _text(obj.get("name")) if isinstance(obj, dict) else None
+
+
+def _facts(r: dict, v: dict, site: dict) -> dict:
+    """The fields posts may use, read one by one (a whitelist: nothing else from the record is kept)."""
+    return {
+        "year": _int(v.get("model_year")),
+        "make": _text(v.get("make")),
+        "model": _text(v.get("model")),
+        "trim": _text(v.get("trim")),
+        "odometer": _int(r.get("odometer")),
+        "odometer_unit": ODOMETER_UNITS.get(r.get("odometer_type")),
+        "vin": (_text(v.get("vin_number")) or "").upper() or None,
+        "vin_shown": bool(site.get("vin_number")),          # the website displays the VIN
+        "stock_no": _text(r.get("stock_NO")),
+        "stock_shown": bool(site.get("stock_NO")),
+        "sell_price": _int(r.get("sell_price")),
+        "call_for_price": bool(site.get("call_for_price")),
+        "exterior_colour": _name(v.get("exterior_color")),
+        "interior_colour": _name(v.get("interior_color")),
+        "transmission": _name(v.get("Transmission")),         # proposal 5.2: Transmission.name
+        "transmission_text": _text(v.get("transmission")),    # second field, only for the conflict check
+        "drivetrain": _text(v.get("drive_type")),
+        "body": _name(v.get("BodyStyle")),
+        "fuel": _text(v.get("fuel_type")),
+        "seats": _int(v.get("passenger")),
+        "title_status": _name(r.get("TitleStatus")),
+        "carfax_link": _text(v.get("carfax_link")),
+        "description": " ".join(filter(None, (_text(r.get("comment")), _text(r.get("dealership_comment"))))) or None,
+        "special_price": r.get("special_price"),
+        "cash_price": r.get("cash_price"),
+    }
 
 
 def parse_listing(html: str) -> list[Listing]:
@@ -114,6 +150,7 @@ def parse_listing(html: str) -> list[Listing]:
                 call_for_price=cfp,
                 odometer=_int(r.get("odometer")),
                 odometer_unit=ODOMETER_UNITS.get(r.get("odometer_type")),
+                facts=_facts(r, v, site),
             )
         )
     return listings
@@ -127,6 +164,26 @@ def parse_detail(html: str) -> dict | None:
         return None
     data = ((nd.get("props") or {}).get("pageProps") or {}).get("data")
     return data if isinstance(data, dict) else None
+
+
+def parse_photos(html: str, image_base: str) -> list[str] | None:
+    """Photo URLs from a detail page, in the dealership's order; None if the page has no record."""
+    try:
+        pp = (extract_next_data(html).get("props") or {}).get("pageProps") or {}
+    except PageAbnormal:
+        return None
+    if not isinstance(pp.get("data"), dict) or not isinstance(pp.get("data2"), list):
+        return None
+    media = [
+        m for m in pp["data2"]
+        if isinstance(m, dict) and m.get("visible") == 1 and m.get("media_type") == 1 and _text(m.get("media_src"))
+    ]
+    media.sort(key=lambda m: m.get("order") if isinstance(m.get("order"), int) else 1_000_000)
+    out = []
+    for m in media:
+        src = m["media_src"].strip()
+        out.append(src if src.startswith("http") else image_base.rstrip("/") + "/" + src.lstrip("/"))
+    return out
 
 
 def sold_evidence(detail: dict | None, listing_id: int) -> bool:

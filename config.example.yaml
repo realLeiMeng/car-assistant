@@ -1,9 +1,31 @@
 # Copy to config.yaml (not in git) and adjust. Every key is optional: missing keys use
-# the defaults in car_assistant/config.py. This file holds the M1 keys only; later
+# the defaults in car_assistant/config.py. This file holds the M1 and M2 keys; later
 # milestones add the rest of proposal 0001 section 9.
 
 dealer:
   domain: motorone.ca
+  name: Motor One Auto Sales
+  address: "128-8571 Alexandra Rd, Richmond, BC V6X 1C3"
+  dl_number: "41711"           # Dealer # the dealership publishes on its own website
+  doc_fee: 699                 # checked against descriptions each run; alert on mismatch
+  doc_fee_regex: "Doc Fee:\\s*\\$([\\d,]+)|\\$([\\d,]+)\\s*documentation fee"
+  hours: {mon_sat: "10:00–18:00", sun: "11:00–17:00"}
+  price_style: all_in          # all_in: $47,694 (incl. $699 doc fee); plus_fees: $46,995 + $699 doc fee. Manager to confirm
+  finance_url: ""              # finance application page; empty -> the finance reply's fallback (Lei to confirm)
+
+salesperson:
+  name_zh: "<Chinese name>"
+  name_en: "<English name>"
+  phone_text: "<user's phone>"   # text / WhatsApp; Marketplace / Kijiji only
+call_contact:                    # if empty or same as phone_text, a single number is shown
+  name: "<colleague name>"
+  phone: "<colleague phone>"
+
+posts:
+  area_zh: 大温                 # first word of the Chinese title
+  max_photos: 9
+  title_selling_points: 2
+  alternatives: 3              # in-stock suggestions in the "car is gone" reply
 
 fetch:
   user_agent: "Mozilla/5.0 (compatible; inventory-check/0.1)"   # generic; no personal details
@@ -26,5 +48,7 @@ fields:
 paths:
   db: data/car.db
   evidence_dir: data/evidence  # detail pages of delisted cars, saved for inspection
+  photo_dir: data/photos       # photo cache, one folder per listing id
+  templates_dir: templates     # mapping, hashtags, replies, lead-ins, claims
 
 schedule_tz: America/Vancouver

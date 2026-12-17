@@ -14,6 +14,7 @@ from typing import Callable, Protocol
 class Response:
     status: int
     text: str
+    content: bytes = b""
 
 
 class FetchError(Exception):
@@ -52,31 +53,31 @@ class HttpFetcher:
             if wait > 0:
                 self._sleep(wait)
 
-    def _once(self, url: str) -> tuple[int | None, str, Exception | None]:
+    def _once(self, url: str) -> tuple[int | None, bytes, str, Exception | None]:
         self._space()
-        req = urllib.request.Request(url, headers={"User-Agent": self.user_agent, "Accept": "text/html,*/*"})
+        req = urllib.request.Request(url, headers={"User-Agent": self.user_agent, "Accept": "text/html,image/*,*/*"})
         try:
             with self._open(req, timeout=self.timeout) as r:
-                charset = r.headers.get_content_charset() or "utf-8"
-                return r.status, r.read().decode(charset, errors="replace"), None
+                return r.status, r.read(), r.headers.get_content_charset() or "utf-8", None
         except urllib.error.HTTPError as e:
-            return e.code, e.read().decode("utf-8", errors="replace"), None
+            return e.code, e.read(), "utf-8", None
         except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as e:
-            return None, "", e
+            return None, b"", "utf-8", e
         finally:
             self._last = self._clock()
 
     def get(self, url: str) -> Response:
+        """Text and raw bytes; photos use .content."""
         attempt = 0
         while True:
-            status, text, err = self._once(url)
+            status, body, charset, err = self._once(url)
             if status is not None and status < 500:
-                return Response(status, text)  # success or 4xx: never retried
+                return Response(status, body.decode(charset, errors="replace"), body)  # success or 4xx: never retried
             attempt += 1
             if attempt > self.retries:
                 if status is None:
                     raise FetchError(f"{url}: {err}")
-                return Response(status, text)
+                return Response(status, body.decode(charset, errors="replace"), body)
             self._sleep(self.backoff ** attempt)
 
 

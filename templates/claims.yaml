@@ -1,0 +1,106 @@
+# 可疑说法词表初稿 v2（待 Lei 审核）——用于 AI 参考文案标红，以及句库测试
+# Claim list starter draft v2 (pending Lei's review) — highlights AI reference drafts and tests the lead-in library
+#
+# 匹配规则 / Matching rules
+# 1. 先规范化：NFKC → OpenCC 繁转简 → 小写。Normalize first: NFKC → OpenCC traditional→simplified → lowercase.
+#    所有正则用 re.ASCII 编译，否则 \b 在中英混排里失效。Compile every pattern with re.ASCII, or \b fails in mixed Chinese/English text.
+# 2. 例外词用等长占位符涂掉，再匹配；这样标红位置不变，也只去掉例外词本身，不跳过整句。
+#    Blank each exception with same-length filler before matching, so highlight positions stay correct
+#    and only the idiom itself is removed — never the whole line.
+# 3. 一段文字只要被任何一条"无依据"的条目命中，就标红。A span is highlighted if ANY matching entry is unbacked.
+# 4. backed_by 为 null：数据永远无法支持，一律标红。backed_by: null = never backed, always highlighted.
+#    backed_by 的写法统一为 {field, values | regex | min}。One schema: {field, values | regex | min}.
+# 5. 句库测试里，分类本身就是依据（电车分类的句子可以提"电车"）。
+#    In the lead-in test the category itself is backing (Electric-category lines may say "electric").
+#
+# 字段名是占位，M0.5 核对详情页真实键名后再改。Field names are placeholders until M0.5 confirms the real keys.
+
+accident:
+  # 车行没有明确标注无事故时：命中 topic 就整版隐藏
+  # Without an explicit No Accidents mark: any topic hit suppresses the whole draft
+  topic: "事故|碰撞|撞|剐|蹭|刮|出险|理赔|icbc|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|\\baccident|\\bcollision|\\bdamage|carfax|\\bhistory\\b|\\bclean\\b|\\bclaims?\\b|\\brebuilt\\b|\\bsalvage\\b"
+  marked_by: {field: title_suffix, regex: "no\\s*(reported\\s*)?accidents?|accident[\\s-]*free"}   # 与 7.3 共用同一个函数 / same function as 7.3
+  # 有标注时只放行下面这些措辞；topic 的其他命中仍标红，但不整版隐藏
+  # When marked, only this wording is unlocked; other topic hits are still highlighted, without suppressing the draft
+  # 只放行和车行原文一致的措辞：车行写 No Reported Accidents 时，"无事故"不放行，只放行"无报告事故"
+  # Only wording matching the dealership's own phrase is unlocked: if it says No Reported Accidents, 无事故 stays highlighted; only 无报告事故 is unlocked
+  unlocked_wording: "无事故|无报告事故|\\bno (reported )?accidents?\\b|\\baccident[\\s-]*free\\b"
+
+claims:
+  # ---- 数字、年份、颜色 / numbers, years, colours ----
+  - {name: digits, pattern: "\\d", backed_by: null}
+  - {name: chinese_numerals, pattern: "[零一二两三四五六七八九十百千万]", backed_by: null,
+     except: ["一家人", "一台", "一下", "一起", "一看", "试一试", "第一次", "第一台车", "二手", "万一", "一定", "一样", "一些", "一点", "下一任", "新车一样"]}
+  # 实现时颜色正则由 templates/mapping.yaml 里的中文颜色值自动生成，再加上通用的 […]色 规则；
+  # 下面列的颜色名只是映射表建好之前的临时补充。
+  # In code the colour pattern is generated from the zh colour values in templates/mapping.yaml, plus the generic […]色 rule;
+  # the names listed below are a stopgap until the mapping exists.
+  - {name: colour, pattern: "[白黑灰银红蓝绿黄棕金橙紫米]色|[白黑灰银红蓝绿]车|珍珠白|象牙白|冰川白|宝石蓝|海军蓝|午夜黑|曜石黑|星空灰|钛灰|香槟|酒红|中国红|\\bwhite\\b|\\bblack\\b|\\bgr[ae]y\\b|\\bsilver\\b|\\bred\\b|\\bblue\\b|\\bgreen\\b|\\byellow\\b|\\bbrown\\b|\\bgold\\b|\\borange\\b|\\bbeige\\b",
+     backed_by: {field: exterior_colour, via: mapping}, except: ["网红"]}
+
+  # ---- 由数据支持的配置 / specs data can back ----
+  - {name: awd, pattern: "四驱|全驱|\\bawd\\b|\\b4wd\\b|\\b4x4\\b", backed_by: {field: drivetrain, values: [AWD, 4WD, 4X4]}}
+  - {name: seven_seats, pattern: "七座|7座|三排|\\b7[- ]?seat|\\bseven[- ]seat|third row", backed_by: {field: seats, min: 7}}
+  - {name: nev, pattern: "新能源", backed_by: {field: fuel_type, values: [Electric, Plug-in Hybrid]}}
+  - {name: ev, pattern: "电车|纯电|\\bev\\b|\\belectric\\b", backed_by: {field: fuel_type, values: [Electric]}}
+  - {name: hybrid, pattern: "混动|油电|\\bhybrid\\b", backed_by: {field: fuel_type, values: [Hybrid, Plug-in Hybrid]}}
+  - {name: phev, pattern: "插混|\\bphev\\b|\\bplug-in\\b", backed_by: {field: fuel_type, values: [Plug-in Hybrid]}}
+  - {name: automatic, pattern: "自动挡|\\bautomatic\\b", backed_by: {field: transmission, values: [Automatic]}}
+  - {name: manual, pattern: "手动挡|\\bmanual\\b", backed_by: {field: transmission, values: [Manual]}}
+
+  # ---- 能力说法：即使数据支持配置也标红 / capability claims: highlighted even if the spec is backed ----
+  - {name: snow, pattern: "雪地|雪天|冰雪|\\bsnow\\b|\\bwinter[- ]ready\\b", backed_by: null}
+  - {name: power_features, pattern: "电动座椅|电动尾门|电动天窗|\\bpower (seat|tailgate|liftgate|sunroof)", backed_by: null}
+
+  # ---- 里程、车龄 / mileage and age ----
+  - {name: low_mileage, pattern: "低里程|里程少|公里数少|\\blow (mileage|km|kms)\\b", backed_by: null}
+  - {name: like_new, pattern: "准新车|九成新|几乎全新|\\blike new\\b|\\balmost new\\b", backed_by: null}
+
+  # ---- 车况和历史 / condition and history ----
+  - {name: condition, pattern: "车况|成色|如新|新车一样|原厂|原装|改装|\\b(perfect|excellent|great|mint) condition\\b|\\bmint\\b", backed_by: null}
+  - {name: service_records, pattern: "保养记录|保养齐全|4s店保养|\\bservice records?\\b|\\bdealer (maintained|serviced)\\b", backed_by: null}
+  - {name: recent_service, pattern: "刚保养|新胎|刚换|\\bnew tires?\\b|\\bjust serviced\\b|\\bnew brakes?\\b", backed_by: null}
+  - {name: owner, pattern: "一手|女车主|车主|\\b(one|single|lady) owner\\b", backed_by: null, except: ["一手资料", "下一任车主", "新车主"]}
+  - {name: barely_driven, pattern: "很少开|没怎么开|\\b(barely|rarely) driven\\b", backed_by: null}
+  - {name: local, pattern: "本地车|bc车|\\blocal car\\b|\\bbc car\\b", backed_by: null}
+  - {name: rust, pattern: "无锈|\\bno rust\\b|\\brust[- ]free\\b", backed_by: null}
+  - {name: smoke_pets, pattern: "无烟|宠物|\\bnon[- ]smok|\\bno pets\\b|\\bpet[- ]free\\b", backed_by: null}
+  - {name: garage, pattern: "车库|\\bgarage[- ]kept\\b", backed_by: null}
+  - {name: origin, pattern: "进口|美规|加规|\\bimported\\b|\\bus[- ]spec\\b", backed_by: null}
+  - {name: certified, pattern: "认证|\\bcpo\\b|\\bcertified\\b|检测|\\binspected\\b", backed_by: null}
+
+  # ---- 配置档次、性能、安全、可靠性 / trim, performance, safety, reliability ----
+  - {name: trim, pattern: "满配|顶配|高配|\\bfully loaded\\b|\\btop trim\\b", backed_by: null}
+  - {name: performance, pattern: "动力|马力|加速|操控|安静|静音|舒适|舒服|\\bpowerful\\b|\\bhorsepower\\b|\\bquiet\\b|\\bcomfortable\\b|\\bsporty\\b", backed_by: null}
+  - {name: safety, pattern: "安全|气囊|自适应巡航|\\bacc\\b|盲点|\\bsafe(ty)?\\b|\\bairbags?\\b|\\bblind[- ]spot\\b|\\badaptive cruise\\b", backed_by: null}
+  - {name: reliability, pattern: "皮实|耐用|可靠|省心|保值|\\breliable\\b|\\bdurable\\b|\\bholds (its )?value\\b", backed_by: null}
+  - {name: economy_space, pattern: "省油|油耗低|空间大|宽敞|\\bfuel[- ]efficient\\b|\\beconomical\\b|\\bspacious\\b|\\broomy\\b", backed_by: null}
+
+  # ---- 配置 / features ----
+  - {name: roof, pattern: "全景天窗|天窗|\\bsunroof\\b|\\bmoonroof\\b|\\bpanoramic\\b", backed_by: null}
+  - {name: leather, pattern: "真皮|皮座|\\bleather\\b", backed_by: null}
+  - {name: heated, pattern: "座椅加热|方向盘加热|\\bheated (seats?|steering)\\b", backed_by: null}
+  - {name: camera, pattern: "倒车影像|倒车雷达|\\b(backup|rear|reverse) camera\\b", backed_by: null}
+  - {name: carplay, pattern: "\\bcarplay\\b|\\bandroid auto\\b", backed_by: null}
+  - {name: winter_tires, pattern: "冬胎|雪胎|\\b(winter|snow) tires?\\b", backed_by: null}
+
+  # ---- 电车和 Tesla / EV and Tesla ----
+  - {name: range, pattern: "续航|\\brange\\b", backed_by: null, except: ["range rover"]}
+  - {name: battery, pattern: "电池(健康|很好|良好)|\\bbattery health\\b", backed_by: null}
+  - {name: charging, pattern: "快充|超充|\\bsupercharg|\\bfast[- ]charg", backed_by: null}
+  - {name: autopilot, pattern: "\\bfsd\\b|\\bautopilot\\b|自动驾驶|辅助驾驶|\\bself[- ]driving\\b", backed_by: null}
+
+  # ---- 承诺和赠送 / commitments and freebies ----
+  - {name: freebies, pattern: "送|包上牌|包过户|包|免费|\\bfree\\b|\\bincluded\\b", backed_by: null, except: ["包括", "包含", "接送", "面包车"]}
+  - {name: warranty, pattern: "保修|延保|质保|\\bwarranty\\b", backed_by: null}
+
+  # ---- 贷款和价格 / finance and price ----
+  - {name: finance_terms, pattern: "首付|月供|利率|低息|零首付|\\bdown payment\\b|\\bmonthly payments?\\b|\\binterest rate\\b|\\bapr\\b|\\b0 down\\b", backed_by: null}
+  - {name: finance_approval, pattern: "秒批|包批|无信用|没有信用|学生贷款|新移民贷款|\\b(instant|guaranteed) approval\\b|\\bno credit\\b|\\bbad credit\\b", backed_by: null}
+  - {name: price_talk, pattern: "特价|捡漏|全网最低|最低价|降价|便宜|一口价|可议价|小刀|刀\\b|加币|元|万|\\$|\\bdeal\\b|\\bsteal\\b|\\blowest price\\b|\\bprice drop\\b|\\breduced\\b|\\bnegotiable\\b|\\bobo\\b", backed_by: null,
+     except: ["万一"]}
+  - {name: urgency, pattern: "急售|手慢无|仅剩|抓紧|\\burgent\\b|\\bact fast\\b|\\bwon'?t last\\b", backed_by: null}
+
+  # ---- 绝对化用语（小红书会限流）/ superlatives (Xiaohongshu throttles these) ----
+  - {name: superlatives, pattern: "最|第一|顶级|唯一|仅此一台|首选|绝对|100%|\\bbest\\b|#1|\\bnumber one\\b|\\bonly one\\b|\\babsolutely\\b",
+     backed_by: null, except: ["最近", "最后", "第一次", "第一台车"]}

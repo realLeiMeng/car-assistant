@@ -2,6 +2,7 @@
 deliver the report, then commit what the user was told (proposal 6, 7.1, 7.2)."""
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -23,6 +24,7 @@ class Event:
     car: dict                     # snapshot of the vehicles row
     old_price: int | None = None
     new_price: int | None = None
+    post: object = None           # posts.Post / posts.GoneReply, attached by the M2 builder
 
 
 @dataclass
@@ -100,6 +102,7 @@ def _observe_seen(conn, listings, now_iso, alerts) -> set[int]:
             vin=lst.vin, listing_id=lst.listing_id, stock_no=lst.stock_no, slug=lst.slug, year=lst.year,
             make=lst.make, model=lst.model, trim=lst.trim, price=lst.price, call_for_price=int(lst.call_for_price),
             odometer=lst.odometer, odometer_unit=lst.odometer_unit, list_order=order, last_seen=now_iso,
+            facts_json=json.dumps(lst.facts, ensure_ascii=False) if lst.facts else None,
         )
         if row is None:
             cols = ", ".join(values) + ", first_seen, state"
@@ -239,6 +242,9 @@ def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str) -
             conn.execute("UPDATE vehicles SET reported_price = ? WHERE key = ?", (e.car["price"], key))
         else:
             conn.execute("UPDATE vehicles SET reported_state = ? WHERE key = ?", (e.kind, key))
+        leadin = getattr(e.post, "leadin_id", None)
+        if leadin:
+            conn.execute("UPDATE vehicles SET last_leadin = ? WHERE key = ?", (leadin, key))
     conn.execute(
         "INSERT INTO sends (sent_at, local_date, event_count) VALUES (?, ?, ?)", (now_iso, local_date, len(events))
     )
@@ -258,6 +264,7 @@ def run(
     deliver: Callable[[RunResult], None] | None = None,
     verify: bool = True,
     evidence_dir: str | None = None,
+    build: Callable[[sqlite3.Connection, list[Event], str], tuple[list[Event], list[str]]] | None = None,
 ) -> RunResult:
     now_iso = _iso(now)
     local_date = now.astimezone(ZoneInfo(cfg["schedule_tz"])).date().isoformat()
@@ -336,6 +343,9 @@ def run(
     events = pending_events(conn, d["min_price_drop"])
     if result.held_back:
         events = [e for e in events if e.kind not in (DELISTED, SOLD)]
+    if build is not None:   # M2: posts and replies; cars failing compliance are left out and stay pending
+        events, build_alerts = build(conn, events, local_date)
+        alerts.extend(build_alerts)
     result.events = events
     if deliver is None:
         return result
