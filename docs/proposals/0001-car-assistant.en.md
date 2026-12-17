@@ -1,6 +1,6 @@
 # Proposal 0001: car-assistant — a daily helper for a used-car salesperson
 
-- Status: Draft v5, incorporating four rounds of Claude Code review (see section 15)
+- Status: Draft v6, incorporating five rounds of Claude Code review (see section 15)
 - Author: Lei
 - Date: 2026-12-16
 - Repo: realLeiMeng/car-assistant
@@ -130,7 +130,7 @@ any failure → alert email to Lei only; missed heartbeat → the heartbeat serv
 
 - **Vehicles are matched on VIN or listing `id`, whichever matches**: a car that is relisted, gets a new `id` or stock #, has its VIN added later, or has a VIN typo fixed stays one car, not "sold + new". If the VIN and `id` point to different cars, alert Lei to decide.
 - **New**: matches no known VIN or `id`.
-- **Back in stock**: a VIN previously marked sold reappears in the listing — labelled "back in stock", not "new".
+- **Back in stock**: a car previously marked sold **or delisted** reappears in the listing — labelled "back in stock", not "new", so she reposts it. A delisted car may have been under repair, moved to another lot, or held for a deal that fell through.
 - **Price drop**: compared with **the price last reported to the user**; only drops ≥ $100 are reported (configurable). Increases are recorded but not reported.
 - **Price added**: price goes from empty/0 to a real number — labelled "now priced", not a drop.
 - **Price on request**: `sell_price` empty or 0 — excluded from price-drop logic; no price in the post.
@@ -178,7 +178,12 @@ Each post = **title + lead-in + fact block + compliance footer + hashtags**, all
     - Optional: exterior and interior colour, transmission, drivetrain, Carfax link, etc. When empty, the whole line is omitted — never a blank line or "None".
     - **Placeholder values count as empty**: odometer 0, model year 0, or a price under $500 or over $500,000 (configurable).
     - **Title status is special**: omitted when empty; whenever it has a value it must be shown, with Rebuilt, Salvage etc. verbatim plus a Chinese explanation.
-    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted. **Strip the boilerplate shared by every car's description before scanning**: dealership boilerplate often says something like "free Carfax and lien search", which would otherwise match lien on every car and leave them all out.
+    - **Title-status conflict check**: because an empty title status shows nothing, a rebuilt car with the field blank would look clean. If the title, suffix or description contains `\brebuilt\b|\bsalvage\b|\bflood|\blien\b|out of province` while title status is empty or "Clean", the car is left out and Lei is alerted. **Strip the boilerplate shared by every car's description before scanning**: dealership boilerplate often says something like "free Carfax and lien search", which would otherwise match lien on every car and leave them all out. Method:
+        - Split each description into lines; a line that appears in at least 80% of in-stock cars' descriptions is boilerplate.
+        - Compare whole lines: a line mixing boilerplate with car-specific words like "Rebuilt" is not boilerplate and is still scanned.
+        - Only do this with at least 10 in-stock cars; below that the 80% test isn't reliable.
+        - Store the boilerplate set and alert Lei when it changes, which means the dealership edited its template.
+        - The trailing `Dealer #: 41711 | Doc Fee: $699` drops out as boilerplate automatically.
     - **Prior use (rental, taxi, police) and out-of-province fields**, if the data has them, work like title status: shown whenever they have a value. BC's ad rules on these haven't been checked; the user should ask her manager.
     - StrictUndefined catches missing keys only, not null or empty strings, so the empty-value checks live in compliance.py.
 - **The mapping table reports new values**: when a field value isn't in the table, the post keeps the English and Lei is alerted to add it.
@@ -215,7 +220,8 @@ But a human publishes every post, so Codex copy is useful as a **reference** tha
 - **Entries are `{pattern, field, allowed_values}`**: e.g. 四驱 (4WD) is backed only when drivetrain is AWD or 4WD. "Backed by data" becomes a lookup, and **unbacked is the default** (highlighted). 第一 needs exceptions for 第一次 / 第一台车.
 - **Codex lists its own claims**: besides the copy, the output must include `claims: [{text, field}]` mapping each claim to a data field; code checks each against the data. Not fully reliable, but cheap, and it complements the highlighting.
 - **The "no accidents" red line is by topic, not phrasing**: phrasings can never be listed in full (零事故, 没出过险, 非事故车, 原版原漆, 无泡水, accident-free, clean history, clean Carfax…). So unless the dealership data explicitly marks no accidents, the whole draft is suppressed whenever it **touches the topic at all**. Even when the dealership marks No Accidents, only "no accidents" wording itself is unlocked; other accident-topic claims such as 原版原漆 ("original paint") or "zero ICBC claims" are still highlighted (though the draft isn't suppressed), since no accidents ≠ never repainted ≠ no claims. The topic is matched by `事故|碰撞|撞|剐|蹭|刮|出险|理赔|ICBC|泡水|淹|火烧|翻车|漆|钣金|车史|记录|报告|干净|accident|collision|damage|carfax|history|clean|claim|rebuilt|salvage`. This will suppress many drafts; drafts are optional, so that's acceptable, but track the suppression rate and tune if it gets too high.
-- **Normalize before scanning**: convert traditional to simplified characters with OpenCC and lowercase everything first. Codex may write 出險 or 火燒 in traditional characters, which simplified patterns would miss.
+- **Normalize before scanning**: apply NFKC (full-width digits and letters such as ２０２２ become half-width), then OpenCC traditional → simplified, then lowercase. Codex may write 出險 or 火燒 in traditional characters, which simplified patterns would miss.
+- **Compile every pattern with `re.ASCII`**: by default Python treats Chinese characters as word characters, so `\bawd\b` finds no boundary in "这台awd的suv" and matches nothing. Codex's Chinese drafts mix in English words, so without `re.ASCII` every English entry in the claim list silently fails. `re.ASCII` stops `\d` matching full-width digits, which is why the NFKC step is required.
 - **Structured input only**: make, model, year, mileage, colour, transmission, drivetrain, fuel, seats, category and the dealership's title suffix — **never the website's description text**, to avoid prompt injection.
 - **Invocation** (flags confirmed present in codex-cli 0.178.0): `codex exec --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules -s read-only -C <empty temp dir> --output-schema schema.json -o out.json - < prompt.txt`. One batched call per day; Python re-validates the output per car and simply omits a car's draft if its entry is bad.
 - **Isolation**: Codex runs as a separate Unix user, invoked through a narrow sudoers rule; confirm the main user's home directory is mode 750 so Codex can't read `.env` or project data; pin the model with `-m`; on a 10-minute timeout the whole process group is killed.
@@ -234,13 +240,15 @@ Each vehicle gets 4 replies, templated by code:
 | Can I finance? | Link to the dealership's finance application; no rates or payments, no approval promises |
 | Do you have the Carfax? | Carfax link |
 
+**Reply for a car that's gone**: for a customer who arrives from an old post asking about a delisted car. Delisted cars get "this car is no longer available"; "it's been sold" only with evidence. The reply also suggests 2–3 in-stock cars of the same category and similar price, with their posts. While the site is deferred, this is the main way to keep customers who arrive from old posts.
+
 **Replies that depend on optional fields need a fallback version**: for a car without a Carfax link, "Do you have the Carfax?" becomes "Happy to show you the report in person, or let me check for you" — never a blank link. The same goes for any template that uses optional fields.
 
 Every reply comes in Chinese and English, and **each English reply shows its Chinese meaning underneath in small grey text** (for the user only, not to be copied). Lei writes and reviews the English templates once, in `templates/replies.yaml`. The end of the email adds general replies: hours, address, booking a test drive, trade-ins, plus one line for moving a phone call to text (e.g. "Thanks for calling! Can I text you the details and photos right now?").
 
 ### 7.7 Daily email
 
-- Subject: `【今日车源 12/17】新到 3 台 · 降价 1 台 · 已售 2 台` ("Today's stock 12/17: 3 new · 1 price drop · 2 sold").
+- Subject: `【今日车源 12/17】新到 3 台 · 降价 1 台 · 下架 2 台（其中已售 1 台）` ("Today's stock 12/17: 3 new · 1 price drop · 2 delisted (1 sold)"). The subject must never count a car without evidence as sold.
 - Opens with a posting schedule: 1–2 vehicles per slot; prepare Xiaohongshu posts during work hours and use the creator platform's scheduled publishing for 12:00 and 20:00; post to Marketplace and Kijiji directly during work hours.
 - Body order: new → back in stock → price drops (the email shows her old → new; posts show only the new price) → 3 daily picks (rotating through the longest-in-stock vehicles) → delisted, please delete posts (labelled "Sold" or "Delisted") → (Phase 2) customers to contact today.
 - Posts and replies sit in `white-space: pre-wrap` blocks so long-press copy keeps line breaks; font ≥ 16px.
@@ -299,9 +307,9 @@ The dealership's website is English-only, which is hard going for Chinese-speaki
 | M0 Environment (~30 min) | VM, dedicated Unix user, venv, dedicated Gmail (2FA on, app password), `.env` mode 600 | Test email arrives |
 | M0.5 Data checks (~30 min) | Every open item in section 5, plus: is `sell_price` a discounted finance price? | Each item has an answer, written back into this proposal |
 | M1 Scrape & diff core (~1.5–2 h) | robots.txt, parsing, VIN-or-id matching, SQLite, new / delisted / sold (positive evidence, with control check) / price drop, "2 consecutive" counted by distinct days, page-level abnormal runs, holding back the delisted section on a sudden drop until manual acceptance, observations separate from reported state, `--bootstrap`, `--accept-snapshot`, polite scraping (UA, ≥ 1 s spacing; backoff retry on 5xx and timeouts, no retry on 4xx) | Two runs → second shows 0 changes; delete a row → new; raise a price → price drop; simulated abnormal run writes nothing; simulated send failure → reported again next day; simulated sudden drop → new cars and price drops still sent, delisted section held back until `--accept-snapshot`; all detail pages returning 404 → nothing reported sold and Lei alerted; two same-day runs never mark a car sold |
-| M1.5 Rare cases (~1 h) | Back in stock, now priced, listing vs sold-page conflict, VIN/id disagreement alert, absent-once-then-back stays silent | One test per case |
+| M1.5 Rare cases (~1 h) | Back in stock (including after delisting), now priced, listing vs sold-page conflict, VIN/id disagreement alert, absent-once-then-back stays silent | One test per case |
 | M2 Details & posts (~2 h, after Lei prepares the mapping table, hashtag whitelist and `replies.yaml`) | Daily detail re-fetch, photo cache, mapping table (new-value alerts), sentence library (with test), hashtag whitelist, category priority, title formula, required/optional fields, placeholder values, empty-value checks, title-status conflict check, price line (totals everywhere), doc-fee check, canned replies (with fallbacks for missing fields) | Facts checked line by line on 3 real cars; set a required field to an empty string → car left out and Lei alerted; set an optional field to null → that line disappears cleanly; a car whose description says rebuilt but whose title status is empty is left out; a car without a Carfax link gets the fallback reply |
-| M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, OpenCC normalization, `claims.yaml` (`{pattern, field, allowed_values}`), suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, suppression-rate tracking, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
+| M2.5 AI reference draft (~1–1.5 h, optional) | Codex call (model pinned with `-m`), separate Unix user and sudoers rule, structured input, Chinese only, NFKC + OpenCC normalization, `re.ASCII`, `claims.yaml` (`{pattern, field, allowed_values}`), suspicious-claim highlighting, Codex self-listed claims check, accident-topic red line, suppression-rate tracking, graceful failure | On 3 cars, every claim not on the website is highlighted; a draft mentioning "original paint" or "Carfax" is suppressed; Codex failure still sends the email |
 | M3 Daily email (~1 h) | Template, posting schedule, daily picks (rotation committed with the send), 17MB attachment cap, "sent for date" record, `--force-send`, sold list limited to reported cars | Renders in Gmail on iPhone and Android; pasting into Xiaohongshu keeps line breaks and emoji; user tries saving photos to her camera roll; same-day rerun sends no second email |
 | ~~M3.5 Bilingual inventory site~~ (TODO, deferred; ~0.5–1 day when enabled; choose the domain first) | Home, category, vehicle and sold-with-recommendations pages (own cover thumbnails); deployed daily to Cloudflare Pages with wrangler, independent of the email; periodic pruning of old deployments | Chinese and English home and category pages open on a phone, and the toggle stays on the same page; facts and price line checked on 3 cars; a car marked sold shows "Sold", its cover image, and 3 similar cars; footer shows Motor One, Dealer # and address |
 | M4 Scheduling & alerts (~1 h) | systemd timer (`OnCalendar=*-*-* 07:00 America/Vancouver`, `Persistent=true`), flock, exception alerts, external heartbeat, log rotation | Wrong domain → only Lei gets an alert; VM stopped for a day → heartbeat service notifies Lei; after 3 clean days, add the user as recipient |
@@ -462,11 +470,10 @@ schedule_tz: America/Vancouver
 - [ ] Must ads mention prior use (rental, taxi, police) or out-of-province history? (ask the manager)
 - [ ] Is `sell_price` a cash price or a discounted finance price? (check in M0.5; if finance, ask the manager how to show it)
 
-## 14. Review focus (round 5)
+## 14. Review focus (round 6)
 
-1. **Delisted vs sold** (7.1): cars without positive evidence are labelled "Delisted" but still flagged for post deletion — is this compromise sound?
-2. The revised `docs/drafts/claims.yaml`.
-3. Field-name adjustments after M0.5, and how to strip the shared description boilerplate.
+1. The revised `docs/drafts/claims.yaml` (colour, condition, new-energy entries).
+2. Once M0.5 is done, adjust the field names in section 5 and 7.3 accordingly.
 
 ## 15. Review log
 
@@ -512,5 +519,12 @@ schedule_tz: America/Vancouver
 - "Sold" requires positive evidence (`/cars/sold` or detail data); 404s and error pages don't count; a control check runs first (7.1). Claude's addition: cars absent on two distinct days without evidence are labelled "Delisted" and still flagged for post deletion, so an unreliable sold page can't leave stale posts up forever.
 - `claims.yaml` rewritten: numbers, years and colours added; a No Accidents mark unlocks only no-accidents wording; shared suffix function with a broader regex; false positives fixed (电动, 雪地, range, deal, 最, ...); `\b` on English patterns; new families (trim level, performance, safety, reliability, recent service, financing approval, local price slang, urgency, superlatives); one matcher schema (`values` / `regex` / `min`); exceptions blanked with same-length filler so highlight positions stay correct (7.5, `docs/drafts/claims.yaml`).
 - Title-status conflict scan strips shared description boilerplate first; `lien` gets word boundaries (7.3).
+
+**Round 5 (Claude Code, 2026-12-17, with a prototype test)** — adopted:
+
+- "Back in stock" also covers delisted cars; email subject now "N delisted (M sold)"; new reply for a car that's gone, suggesting similar in-stock cars (7.1, 7.6, 7.7).
+- Bug fix: Python treats Chinese characters as word characters, so `\b` fails in mixed text; all patterns now compile with `re.ASCII`, with NFKC normalization before OpenCC for full-width digits (7.5). Reproduced and confirmed by Claude.
+- `claims.yaml`: colours now require a following 色 or 车, fixing false hits on 银行 / 明白 / 网红 / 现金 / 蓝牙; 车况 on its own is a hit, plus 成色, 如新, 原厂, 原装, 改装; EV adds 新能源, hybrid adds 插混, PHEV, plug-in; the useless year entry removed; exceptions for 面包车, 下一任车主, 新车主.
+- Method for detecting description boilerplate: by line, 80% threshold, at least 10 cars, alert on change (7.3).
 
 **Decision, 2026-12-17**: the bilingual inventory site (7.9, M3.5) is deferred as a TODO; the user doesn't need it for now.

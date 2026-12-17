@@ -2,7 +2,8 @@
 # Claim list starter draft v2 (pending Lei's review) — highlights AI reference drafts and tests the lead-in library
 #
 # 匹配规则 / Matching rules
-# 1. 先规范化：OpenCC 繁转简 + 小写。Normalize first: OpenCC traditional → simplified, then lowercase.
+# 1. 先规范化：NFKC → OpenCC 繁转简 → 小写。Normalize first: NFKC → OpenCC traditional→simplified → lowercase.
+#    所有正则用 re.ASCII 编译，否则 \b 在中英混排里失效。Compile every pattern with re.ASCII, or \b fails in mixed Chinese/English text.
 # 2. 例外词用等长占位符涂掉，再匹配；这样标红位置不变，也只去掉例外词本身，不跳过整句。
 #    Blank each exception with same-length filler before matching, so highlight positions stay correct
 #    and only the idiom itself is removed — never the whole line.
@@ -27,17 +28,18 @@ claims:
   # ---- 数字、年份、颜色 / numbers, years, colours ----
   - {name: digits, pattern: "\\d", backed_by: null}
   - {name: chinese_numerals, pattern: "[零一二两三四五六七八九十百千万]", backed_by: null,
-     except: ["一家人", "一台", "一下", "一起", "一看", "试一试", "第一次", "第一台车", "二手", "万一", "一定", "一样", "一些", "一点"]}
-  - {name: year, pattern: "(19|20)\\d{2}", backed_by: {field: model_year, regex: "^(19|20)\\d{2}$"}}
-  - {name: colour, pattern: "白色?|黑色?|灰色?|银色?|红色?|蓝色?|绿色?|黄色?|棕色?|金色?|橙色?|紫色?|米色|\\bwhite\\b|\\bblack\\b|\\bgr[ae]y\\b|\\bsilver\\b|\\bred\\b|\\bblue\\b|\\bgreen\\b|\\byellow\\b|\\bbrown\\b|\\bgold\\b|\\borange\\b|\\bbeige\\b",
-     backed_by: {field: exterior_colour, via: mapping}, except: ["白天", "黑夜", "红包", "红利"]}
+     except: ["一家人", "一台", "一下", "一起", "一看", "试一试", "第一次", "第一台车", "二手", "万一", "一定", "一样", "一些", "一点", "下一任", "新车一样"]}
+  - {name: colour, pattern: "[白黑灰银红蓝绿黄棕金橙紫米]色|[白黑灰银红蓝绿]车|\\bwhite\\b|\\bblack\\b|\\bgr[ae]y\\b|\\bsilver\\b|\\bred\\b|\\bblue\\b|\\bgreen\\b|\\byellow\\b|\\bbrown\\b|\\bgold\\b|\\borange\\b|\\bbeige\\b",
+     backed_by: {field: exterior_colour, via: mapping}, except: ["网红"]}
 
   # ---- 由数据支持的配置 / specs data can back ----
   - {name: awd, pattern: "四驱|全驱|\\bawd\\b|\\b4wd\\b|\\b4x4\\b", backed_by: {field: drivetrain, values: [AWD, 4WD]}}
   - {name: seven_seats, pattern: "七座|7座|三排|\\b7[- ]?seat|\\bseven[- ]seat|third row", backed_by: {field: seats, min: 7}}
+  - {name: nev, pattern: "新能源", backed_by: {field: fuel_type, values: [Electric, Plug-in Hybrid]}}
   - {name: ev, pattern: "电车|纯电|\\bev\\b|\\belectric\\b", backed_by: {field: fuel_type, values: [Electric]},
      except: ["电动座椅", "电动尾门", "电动天窗"]}
-  - {name: hybrid, pattern: "混动|油电|\\bhybrid\\b", backed_by: {field: fuel_type, values: [Hybrid]}}
+  - {name: hybrid, pattern: "混动|油电|\\bhybrid\\b", backed_by: {field: fuel_type, values: [Hybrid, Plug-in Hybrid]}}
+  - {name: phev, pattern: "插混|\\bphev\\b|\\bplug-in\\b", backed_by: {field: fuel_type, values: [Plug-in Hybrid]}}
   - {name: automatic, pattern: "自动挡|\\bautomatic\\b", backed_by: {field: transmission, values: [Automatic]}}
   - {name: manual, pattern: "手动挡|\\bmanual\\b", backed_by: {field: transmission, values: [Manual]}}
 
@@ -50,10 +52,10 @@ claims:
   - {name: like_new, pattern: "准新车|九成新|几乎全新|\\blike new\\b|\\balmost new\\b", backed_by: null}
 
   # ---- 车况和历史 / condition and history ----
-  - {name: condition, pattern: "车况(完美|极佳|好|很好|优秀)|\\b(perfect|excellent|great|mint) condition\\b|\\bmint\\b", backed_by: null}
+  - {name: condition, pattern: "车况|成色|如新|新车一样|原厂|原装|改装|\\b(perfect|excellent|great|mint) condition\\b|\\bmint\\b", backed_by: null}
   - {name: service_records, pattern: "保养记录|保养齐全|4s店保养|\\bservice records?\\b|\\bdealer (maintained|serviced)\\b", backed_by: null}
   - {name: recent_service, pattern: "刚保养|新胎|刚换|\\bnew tires?\\b|\\bjust serviced\\b|\\bnew brakes?\\b", backed_by: null}
-  - {name: owner, pattern: "一手|女车主|车主|\\b(one|single|lady) owner\\b", backed_by: null, except: ["一手资料"]}
+  - {name: owner, pattern: "一手|女车主|车主|\\b(one|single|lady) owner\\b", backed_by: null, except: ["一手资料", "下一任车主", "新车主"]}
   - {name: barely_driven, pattern: "很少开|没怎么开|\\b(barely|rarely) driven\\b", backed_by: null}
   - {name: local, pattern: "本地车|bc车|\\blocal car\\b|\\bbc car\\b", backed_by: null}
   - {name: rust, pattern: "无锈|\\bno rust\\b|\\brust[- ]free\\b", backed_by: null}
@@ -84,7 +86,7 @@ claims:
   - {name: autopilot, pattern: "\\bfsd\\b|\\bautopilot\\b|自动驾驶|辅助驾驶|\\bself[- ]driving\\b", backed_by: null}
 
   # ---- 承诺和赠送 / commitments and freebies ----
-  - {name: freebies, pattern: "送|包上牌|包过户|包|免费|\\bfree\\b|\\bincluded\\b", backed_by: null, except: ["包括", "包含", "接送"]}
+  - {name: freebies, pattern: "送|包上牌|包过户|包|免费|\\bfree\\b|\\bincluded\\b", backed_by: null, except: ["包括", "包含", "接送", "面包车"]}
   - {name: warranty, pattern: "保修|延保|质保|\\bwarranty\\b", backed_by: null}
 
   # ---- 贷款和价格 / finance and price ----
