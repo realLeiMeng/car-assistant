@@ -23,7 +23,7 @@ DEFAULTS: dict = {
     "call_contact": {"name": "", "phone": ""},
     "contact_cta": {
         "en": "Message me here · Text/WhatsApp: {phone_text} · Call: {call_name} {call_phone}",
-        "en_single": "Message me here · Text/WhatsApp/Call: {phone_text}",
+        "en_single": "Message me here · Text/WhatsApp: {phone_text}",   # no colleague: steer to text (7.3)
         "en_no_phone": "Message me here",
         "xhs": "私信咨询",
     },

@@ -17,7 +17,7 @@ salesperson:
   name_zh: "<Chinese name>"
   name_en: "<English name>"
   phone_text: "<user's phone>"   # text / WhatsApp; Marketplace / Kijiji only
-call_contact:                    # if empty or same as phone_text, a single number is shown
+call_contact:                    # if empty or same as phone_text: "Text/WhatsApp" only, no call line
   name: "<colleague name>"
   phone: "<colleague phone>"
 
