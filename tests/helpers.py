@@ -13,7 +13,7 @@ from car_assistant.hillz import extract_next_data
 FIXTURES = Path(__file__).parent / "fixtures"
 LISTING_FIXTURE = FIXTURES / "motorone_cars_2026-12-17.html"
 BASE = "https://motorone.ca"
-# 07:00 in Vancouver on 2026-12-17.
+# Morning in Vancouver on 2026-12-17.
 DAY0 = datetime(2026, 12, 17, 15, 0, tzinfo=timezone.utc)
 
 _NEXT_DATA = extract_next_data(LISTING_FIXTURE.read_text(encoding="utf-8"))

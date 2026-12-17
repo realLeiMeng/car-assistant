@@ -16,7 +16,7 @@ Sending needs `email.to` / `email.from` in `config.yaml` and `GMAIL_APP_PASSWORD
 
 ## Usage
 
-Python 3.11+ and PyYAML; no other dependencies.
+Python 3.11+ with PyYAML and Jinja2.
 
 ```sh
 cp config.example.yaml config.yaml      # optional; defaults apply without it

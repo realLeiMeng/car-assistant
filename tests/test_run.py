@@ -1,5 +1,7 @@
 """M1 acceptance tests (proposal section 8) plus the diff rules in 7.1 and 7.2."""
 import unittest
+from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from car_assistant import store
 from car_assistant.fetch import Response
@@ -124,6 +126,36 @@ class Acceptance(Base):
 
 
 class DiffRules(Base):
+    def test_delisting_threshold_is_measured_from_first_absence(self):
+        first = day(1)
+        self.go(first, self.recs[:-1])
+        threshold = first + timedelta(hours=20)
+        self.assertEqual(self.go(threshold - timedelta(seconds=1)).events, [])
+        self.assertEqual(self.kinds(self.go(threshold)), [DELISTED])
+
+    def test_same_day_price_drop_stays_pending_until_vancouver_midnight(self):
+        local = day(2).astimezone(ZoneInfo("America/Vancouver"))
+        midnight = local.replace(hour=0).astimezone(day(2).tzinfo)
+        self.assertTrue(self.go(midnight - timedelta(minutes=2)).delivered)
+        self.recs[2]["sell_price"] -= 500
+        held = self.go(midnight - timedelta(minutes=1), self.recs)
+        self.assertFalse(held.delivered)
+        self.assertEqual(self.kinds(held), [PRICE_DROP])
+        sent = self.go(midnight)
+        self.assertTrue(sent.delivered)
+        self.assertEqual(self.kinds(sent), [PRICE_DROP])
+        self.assertEqual(self.go(midnight + timedelta(days=1)).events, [])
+
+    def test_one_wrong_control_blocks_sold_check_even_with_a_sold_date(self):
+        gone = self.recs[-1]
+        self.go(day(1), self.recs[:-1])
+        self.fetcher.detail_override[slug_for(self.recs[0])] = Response(200, detail_html(gone["id"]))
+        self.fetcher.detail_override[slug_for(gone)] = Response(200, detail_html(gone["id"], "2026-12-18"))
+        result = self.go(day(2))
+        self.assertEqual(self.kinds(result), [DELISTED])
+        self.assertTrue(any("sold check skipped" in alert for alert in result.alerts))
+        self.assertFalse(any(url.endswith(slug_for(gone)) for url in self.fetcher.calls))
+
     def test_sold_needs_positive_evidence_after_control_check(self):
         gone = self.recs[7]
         rest = [r for r in self.recs if r is not gone]
