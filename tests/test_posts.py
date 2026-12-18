@@ -39,25 +39,37 @@ class FactsOnRealCars(PostCase):
 
     def test_tesla(self):
         p = self.post(self.car(TESLA))
-        for line in ("大温 2022 Tesla Model Y 双电机 4–5万", "车型：2022 Tesla Model Y", "里程：44,210 公里",
-                     "颜色：外观灰色，内饰黑色", "变速箱：自动挡", "驱动：全轮驱动（AWD）",
-                     "产权状态：Clean（产权无 Rebuilt / Salvage 等标记；不代表没有出过事故）",
-                     "$47,694（含 $699 doc fee）+ 税和牌照费",
-                     "库存编号 576161 · VIN 7SAYGDEE0NF576161 · Motor One Auto Sales · Dealer # 41711", "私信咨询"):
-            self.assertIn(line, p.xhs.splitlines())
-        for line in ("2022 Tesla Model Y · 44,210 km", "Colour: Gray exterior, Black interior", "Drivetrain: AWD",
-                     "Title status: Clean", "Dealer highlights: Long Range AWD · DUAL MOTOR",
-                     "$47,694 (incl. $699 doc fee) + tax & licensing"):
-            self.assertIn(line, p.marketplace.splitlines())
-        self.assertIn("#特斯拉", p.xhs)
-        self.assertIn("#电车", p.xhs)
+        # Lei's target layout (2026-12-17), apart from the rotating lead-in
+        self.assertEqual(p.xhs_title, "2022 特斯拉 Model Y 双电机")
+        self.assertEqual(p.xhs_body.splitlines()[2:], [
+            "车型：2022 Tesla Model Y", "里程：44,210 公里", "颜色：外观灰色，内饰黑色", "变速箱：自动挡",
+            "驱动：全轮驱动（AWD）", "产权状态：Clean（非 Rebuilt / Salvage）", "车行亮点：Long Range AWD · 双电机", "",
+            "价格：$47,694（含 $699 doc fee）+ 税和牌照费", "库存编号 576161 · VIN 7SAYGDEE0NF576161",
+            "Motor One Auto Sales · Dealer # 41711", "128-8571 Alexandra Rd, Richmond, BC V6X 1C3", "私信咨询"])
+        self.assertEqual(p.xhs_tags, "#温哥华二手车 #温哥华买车 #列治文 #大温 #电车 #新能源车 #特斯拉 #四驱")
+        self.assertEqual(p.mp_title, "2022 Tesla Model Y · 44,210 km")
+        for line in ("Colour: Gray exterior, Black interior", "Drivetrain: AWD", "Title status: Clean",
+                     "Dealer highlights: Long Range AWD · DUAL MOTOR",
+                     "Price: $47,694 (incl. $699 doc fee) + tax & licensing",
+                     "Details: https://motorone.ca/cars/used/2022-tesla-modely-664658"):
+            self.assertIn(line, p.mp_body.splitlines())
+        self.assertTrue(any("不代表没有出过事故" in n for n in p.notes))   # for her, outside the post
+
+    def test_xiaohongshu_copy_has_no_links_and_a_short_title(self):
+        for lid, lst in LISTINGS.items():
+            p = self.post(build_car(lid, lst.slug, lst.facts, self.b.mapper, self.cfg))
+            for text in (p.xhs_title, p.xhs_body, p.xhs_tags):
+                self.assertNotIn("http", text, lst.facts["model"])
+                self.assertNotIn("www.", text)
+            self.assertLessEqual(len(p.xhs_title), 20, p.xhs_title)
+            self.assertNotIn("万", p.xhs_title)                         # no price band
 
     def test_alphard_without_vin(self):
         p = self.post(self.car(ALPHARD))
         self.assertNotIn("VIN", p.xhs)                               # no VIN in the data
-        self.assertIn("库存编号 46968 · Motor One Auto Sales · Dealer # 41711", p.xhs)
+        self.assertIn("库存编号 46968\nMotor One Auto Sales · Dealer # 41711", p.xhs_body)
         self.assertNotIn("驱动", p.xhs)                               # drivetrain field empty: line gone
-        self.assertIn("$9,694（含 $699 doc fee）+ 税和牌照费", p.xhs)    # Under $10k on the total
+        self.assertIn("价格：$9,694（含 $699 doc fee）+ 税和牌照费", p.xhs)    # Under $10k on the total
         self.assertIn("Dealer highlights: Twin Sunroofs · Dual Power Sliding Doors", p.marketplace)
 
     def test_rebuilt_smart_shows_title_status(self):
@@ -105,7 +117,7 @@ class RequiredAndOptional(PostCase):
     def test_price_on_request_car_has_no_price_anywhere_in_the_post(self):
         p = self.post(self.car(M6))
         self.assertNotIn("$", p.xhs + p.marketplace)
-        self.assertEqual(p.xhs.splitlines()[0], "大温 2013 BMW M6")
+        self.assertEqual(p.xhs_title, "大温 2013 宝马 M6")
         self.assertIn("价格请咨询", p.replies["available"]["zh"])
         self.assertIn("Please ask for the price", p.replies["available"]["en"])
 
@@ -122,6 +134,16 @@ class RequiredAndOptional(PostCase):
 
     def test_drivetrain_field_saying_automatic_is_empty(self):
         self.assertIsNone(self.car(TESLA, drivetrain="automatic").drivetrain)
+
+
+class Contact(PostCase):
+    def test_call_contact_is_shown_when_set(self):
+        self.cfg["salesperson"]["phone_text"] = "672-000-0001"
+        self.assertEqual(self.b.contact_en([]), "Message me here · Text/WhatsApp: 672-000-0001")
+        self.cfg["call_contact"] = {"name": "Alex", "phone": "604-000-0002"}
+        p = self.post(self.car(TESLA))
+        self.assertIn("Text/WhatsApp: 672-000-0001 · Call: Alex 604-000-0002", p.mp_body)
+        self.assertNotIn("604-000-0002", p.xhs_body)                  # Xiaohongshu: DM only
 
 
 class Replies(PostCase):

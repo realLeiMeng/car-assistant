@@ -107,7 +107,7 @@ fuel:
 # Clean 的解释必须写明"不代表无事故"：clean title 只说明产权没有品牌标记，车仍可能出过事故。
 # Clean's explanation must say it doesn't mean accident-free: a clean title only means no brand on the title.
 title_status:
-  Clean: "Clean（产权无 Rebuilt / Salvage 等标记；不代表没有出过事故）"          # ⚠ 48
+  Clean: "Clean（非 Rebuilt / Salvage）"          # ⚠ 48 —— "不代表没有出过事故" 是给用户的提示，放在复制框外（Lei 2026-12-17）
   Rebuilt: "Rebuilt（曾被保险公司判定为全损，修复后通过检验、重新登记上路）"      # ⚠ 1（2016 smart Fortwo）
   Salvage: "Salvage（被保险公司判定为全损，尚未修复通过检验，不能登记上路）"     # ⚠
   Non-Repairable: "Non-Repairable（被判定为不可修复，只能拆件，不能再登记上路）"  # ⚠

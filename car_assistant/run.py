@@ -37,9 +37,7 @@ class RunResult:
     held_back: bool = False       # delisted section withheld (sudden drop awaiting acceptance)
     delivered: bool = False
     picks: list = field(default_factory=list)        # daily picks: (vehicle key, posts.Post)
-    owed: list = field(default_factory=list)         # capped photos from last time: (key, label, stem, [paths])
-    photos_owed: set = field(default_factory=set)    # keys whose photos the email left out (set by deliver)
-    photos_sent: set = field(default_factory=set)    # owed keys fully sent today (set by deliver)
+    sent_keys: set = field(default_factory=set)      # vehicle keys whose own email went out (set by deliver)
 
 
 class NoBaseline(Exception):
@@ -234,7 +232,13 @@ def pending_events(conn: sqlite3.Connection, min_drop: int) -> list[Event]:
     return sorted(events, key=lambda e: order[e.kind])
 
 
-def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str, result: RunResult | None = None) -> None:
+def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str, result: RunResult | None = None,
+                     complete: bool = True) -> None:
+    """Record what the user was told. complete=False: only cars whose own email went out
+    before a failure; no "sent for date" record, so the rest is sent again."""
+    if not complete:
+        sent = result.sent_keys if result else set()
+        events = [e for e in events if e.car["key"] in sent]
     for e in events:
         key = e.car["key"]
         if e.kind in (NEW, BACK):
@@ -251,11 +255,10 @@ def _commit_reported(conn, events: list[Event], now_iso: str, local_date: str, r
             conn.execute("UPDATE vehicles SET last_leadin = ? WHERE key = ?", (leadin, key))
     if result is not None:
         for key, _ in result.picks:   # rotation advances only with a successful send
-            conn.execute("UPDATE vehicles SET last_picked = ? WHERE key = ?", (local_date, key))
-        for key in result.photos_sent:
-            conn.execute("UPDATE vehicles SET photos_owed = 0 WHERE key = ?", (key,))
-        for key in result.photos_owed:
-            conn.execute("UPDATE vehicles SET photos_owed = 1 WHERE key = ?", (key,))
+            if complete or key in result.sent_keys:
+                conn.execute("UPDATE vehicles SET last_picked = ? WHERE key = ?", (local_date, key))
+    if not complete:
+        return
     conn.execute(
         "INSERT INTO sends (sent_at, local_date, event_count) VALUES (?, ?, ?)", (now_iso, local_date, len(events))
     )
@@ -369,7 +372,10 @@ def run(
     try:
         deliver(result)
     except Exception as e:  # noqa: BLE001 - any delivery failure leaves events pending
-        alerts.append(f"delivery failed, events stay pending for the next run: {e}")
+        alerts.append(f"delivery failed, unsent changes stay pending for the next run: {e}")
+        if result.sent_keys:   # per-car emails that did go out are not sent twice
+            with conn:
+                _commit_reported(conn, result.events, now_iso, local_date, result, complete=False)
         return result
     with conn:
         _commit_reported(conn, result.events, now_iso, local_date, result)

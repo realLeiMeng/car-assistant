@@ -31,6 +31,7 @@ DEFAULTS: dict = {
         "area_zh": "大温",                # first word of the Chinese title
         "max_photos": 9,
         "title_selling_points": 2,       # at most this many suffix words in the Chinese title
+        "xhs_title_max": 20,             # Xiaohongshu title limit (every character counted as 1)
         "alternatives": 3,               # in-stock suggestions in the "car is gone" reply
         "daily_picks": 3,
         "max_photos_pick": 3,
@@ -83,7 +84,7 @@ DEFAULTS: dict = {
         "photo_dir": "data/photos",
         "templates_dir": "templates",
         "env": ".env",                   # GMAIL_APP_PASSWORD=...; mode 600, not in git
-        "preview": "data/preview.html",  # written by --dry-run
+        "preview": "data/preview",       # folder written by --dry-run: one HTML file per email
     },
     "schedule_tz": "America/Vancouver",
 }

@@ -32,6 +32,15 @@ class Post:
     leadin_id: str | None = None
     label: str = ""                # "2022 Tesla Model Y"
     stem: str = ""                 # attachment file prefix: stock #, or listing id
+    url: str = ""                  # the car's page on the dealership website
+    # One copy box per input field on each platform (Lei's feedback, 2026-12-17)
+    xhs_title: str = ""            # <= 20 characters, no price band
+    xhs_body: str = ""             # no external links (Xiaohongshu flags them, 7.3)
+    xhs_tags: str = ""
+    mp_title: str = ""
+    mp_body: str = ""              # Marketplace / Kijiji description; links allowed
+    carfax: str = ""               # for her reference, shown outside the copy boxes
+    notes: list[str] = field(default_factory=list)   # for her only, never in a post
 
 
 @dataclass
@@ -97,22 +106,37 @@ class Builder:
         zh, _ = self.mapper.segment(seg)
         return zh or seg
 
+    def make_zh(self, car: Car) -> str:
+        """Chinese make name for the Xiaohongshu title (from the hashtag whitelist), else as written."""
+        tag = self.t["hashtags"]["make"].get(car.make or "")
+        return tag.lstrip("#") if tag else (car.make or "")
+
     def title_zh(self, car: Car) -> str:
+        """Area + year + make + model + selling words, at most posts.xhs_title_max characters.
+        No price band: without a currency readers may assume RMB, and the body has the price.
+        To fit: drop extra selling words, then the area, then the last selling word."""
         words = []
         for seg in car.segments:
             zh, title = self.mapper.segment(seg)
             if zh and title and zh not in words:
                 words.append(zh)
         words = words[: self.cfg["posts"]["title_selling_points"]]
-        band = compliance.price_band_zh(compliance.total(car, self.cfg))
-        parts = [self.cfg["posts"]["area_zh"], car.label, *words, band]
-        return " ".join(p for p in parts if p)
+        limit = self.cfg["posts"]["xhs_title_max"]
+        core = " ".join(str(p) for p in (car.year, self.make_zh(car), car.model) if p)
+        area = self.cfg["posts"]["area_zh"]
+        tries = [[area, core, *words], [area, core, *words[:1]], [core, *words[:1]], [core]]
+        for parts in tries:
+            title = " ".join(p for p in parts if p)
+            if len(title) <= limit:
+                return title
+        return core[:limit]
 
     def title_en(self, car: Car) -> str:
         return f"{car.label} · {_mileage(car, 'en')}"
 
-    def facts(self, car: Car, lang: str) -> list[str]:
-        """Fact block; an empty optional field drops its whole line."""
+    def facts(self, car: Car, lang: str, links: bool = True) -> list[str]:
+        """Fact block; an empty optional field drops its whole line. links=False for
+        Xiaohongshu, which treats external links as off-platform solicitation (7.3)."""
         zh = lang == "zh"
         m = self.mapper
         lines = [("车型：" if zh else "Year/Model: ") + car.label, ("里程：" if zh else "Mileage: ") + _mileage(car, lang)]
@@ -132,9 +156,9 @@ class Builder:
         if car.title_status:   # always shown when set; Rebuilt etc. verbatim plus explanation
             lines.append(f"产权状态：{m.field('title_status', car.title_status) or car.title_status}" if zh
                          else f"Title status: {car.title_status}")
-        if car.slug:
+        if links and car.slug:
             lines.append(("车行网页：" if zh else "Details: ") + self.base + car.slug)
-        if car.carfax_link:
+        if links and car.carfax_link:
             lines.append(f"Carfax：{car.carfax_link}" if zh else f"Carfax: {car.carfax_link}")
         return lines
 
@@ -157,9 +181,12 @@ class Builder:
             ids.append(("库存编号 " if zh else "Stock # ") + car.stock_no)
         if car.vin and car.vin_shown:
             ids.append(f"VIN {car.vin}")
-        ids += [d["name"], f"Dealer # {d['dl_number']}"]
-        lines = [compliance.price_line(car, self.cfg, lang)] if car.price is not None else []
-        return lines + [" · ".join(ids), ("地址：" if zh else "") + d["address"]]
+        lines = []
+        if car.price is not None:
+            lines.append(("价格：" if zh else "Price: ") + compliance.price_line(car, self.cfg, lang))
+        if ids:
+            lines.append(" · ".join(ids))
+        return lines + [f"{d['name']} · Dealer # {d['dl_number']}", d["address"]]
 
     def contact_en(self, alerts: list[str]) -> str:
         cta, sp, cc = self.cfg["contact_cta"], self.cfg["salesperson"], self.cfg["call_contact"]
@@ -288,21 +315,31 @@ class Builder:
         category = self.category(car)
         leadin_id, leadin = self.leadin(car, category, last_leadin, today)
 
-        def body(lang: str) -> list[str]:
+        def body(lang: str, links: bool) -> list[str]:
             hl = self.highlights(car, lang)
-            return self.facts(car, lang) + ([hl] if hl else [])
+            return self.facts(car, lang, links) + ([hl] if hl else [])
 
-        xhs = [self.title_zh(car), "", leadin["zh"], "", *body("zh"), "", *self.footer(car, "zh"),
-               self.cfg["contact_cta"]["xhs"], "", " ".join(self.hashtags(car, category))]
-        mp = [self.title_en(car), "", leadin["en"], "", *body("en"), "", *self.footer(car, "en"), self.contact_en(alerts)]
+        xhs_title, mp_title = self.title_zh(car), self.title_en(car)
+        xhs_body = "\n".join([leadin["zh"], "", *body("zh", links=False), "", *self.footer(car, "zh"),
+                              self.cfg["contact_cta"]["xhs"]])
+        xhs_tags = " ".join(self.hashtags(car, category))
+        mp_body = "\n".join([leadin["en"], "", *body("en", links=True), "", *self.footer(car, "en"),
+                             self.contact_en(alerts)])
+        notes = []
+        if (car.title_status or "").lower() == "clean":
+            notes.append("Clean title 只说明产权没有 Rebuilt / Salvage 标记，不代表没有出过事故。客户问事故时，请发 Carfax 或说帮他确认。")
         photos = self.photos_for(car, refresh, alerts) if with_photos else []
-        return Post("\n".join(xhs), "\n".join(mp), self.checklist(car), self.replies(car), photos, leadin_id,
-                    car.label, car.stock_no or str(car.listing_id))
+        return Post(
+            "\n".join([xhs_title, "", xhs_body, "", xhs_tags]), "\n".join([mp_title, "", mp_body]),
+            self.checklist(car), self.replies(car), photos, leadin_id,
+            car.label, car.stock_no or str(car.listing_id), self.base + car.slug if car.slug else "",
+            xhs_title, xhs_body, xhs_tags, mp_title, mp_body, car.carfax_link or "", notes,
+        )
 
     # ------------------------------------------------------------ run hook
 
     def __call__(self, conn: sqlite3.Connection, result: RunResult) -> None:
-        """Attach posts and replies to events, choose daily picks, collect owed photos.
+        """Attach posts and replies to events and choose the daily picks.
         Cars failing compliance are left out (and stay pending, since nothing about them is
         committed) and Lei is alerted."""
         alerts: list[str] = []
@@ -340,13 +377,7 @@ class Builder:
             kept.append(e)
         result.events = kept
 
-        # Photos the attachment cap left out last time (7.7: "the rest follow tomorrow").
         posted = {e.car["key"] for e in kept}
-        for c in in_stock:
-            r = rows_by_id[c.listing_id]
-            if r["photos_owed"] and r["key"] not in posted:
-                result.owed.append((r["key"], c.label, c.stock_no or str(c.listing_id),
-                                    self.photos_for(c, False, alerts)[1:]))
 
         # Daily picks: rotate through the longest-in-stock cars; rotation is committed with the send.
         n = self.cfg["posts"]["daily_picks"]

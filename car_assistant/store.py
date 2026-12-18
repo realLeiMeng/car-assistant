@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
     facts_json TEXT,               -- latest whitelisted listing fields (hillz._facts), for posts
     last_leadin TEXT,              -- lead-in last sent for this car, to avoid back-to-back repeats
     last_picked TEXT,              -- local date it was last a daily pick (rotation, committed with the send)
-    photos_owed INTEGER NOT NULL DEFAULT 0  -- photos left out by the attachment cap; sent next time
+    photos_owed INTEGER NOT NULL DEFAULT 0  -- unused since per-car emails (kept for existing databases)
 );
 CREATE INDEX IF NOT EXISTS vehicles_listing_id ON vehicles(listing_id);
 

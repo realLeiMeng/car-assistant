@@ -48,7 +48,7 @@ class Base(unittest.TestCase):
         self.fetcher = FakeFetcher(self.recs)
         self.b = Builder(self.cfg, None, photos=False)
         os.environ["GMAIL_APP_PASSWORD"] = "test-password"
-        self.deliver = mailer.make_deliver(self.cfg, self.b.general_replies(), smtp_factory=FakeSMTP)
+        self.deliver = mailer.make_deliver(self.cfg, self.b.general_replies(), smtp_factory=FakeSMTP, pause=0)
         run(self.conn, self.fetcher, self.cfg, day(0), bootstrap=True)
 
     def tearDown(self):
@@ -67,24 +67,27 @@ class SendRules(Base):
     def test_same_day_rerun_sends_no_second_email(self):
         r1 = self.go(day(1))
         self.assertTrue(r1.delivered)
+        first_day = len(FakeSMTP.sent)                                # 3 picks + the overview
+        self.assertEqual(first_day, 4)
         added = new_record(self.recs[0], 900020, "TESTVIN0000000020")
         r2 = self.go(day(1).replace(hour=20), self.recs + [added])   # same local date
         self.assertFalse(r2.delivered)
-        self.assertEqual(len(FakeSMTP.sent), 1)
+        self.assertEqual(len(FakeSMTP.sent), first_day)
         self.assertTrue(any("already sent" in a for a in r2.alerts))
         r3 = self.go(day(2))                                          # the new car is still pending
         self.assertEqual([e.kind for e in r3.events], [NEW])
 
     def test_force_send_resends_the_same_day(self):
         self.go(day(1))
+        n = len(FakeSMTP.sent)
         r = self.go(day(1).replace(hour=20), force_send=True)
         self.assertTrue(r.delivered)
-        self.assertEqual(len(FakeSMTP.sent), 2)
+        self.assertGreater(len(FakeSMTP.sent), n)
 
     def test_send_failure_commits_nothing(self):
         def broken(host, port, timeout=None):
             raise OSError("Gmail down")
-        deliver = mailer.make_deliver(self.cfg, self.b.general_replies(), smtp_factory=broken)
+        deliver = mailer.make_deliver(self.cfg, self.b.general_replies(), smtp_factory=broken, pause=0)
         added = new_record(self.recs[0], 900021, "TESTVIN0000000021")
         r = self.go(day(1), self.recs + [added], deliver=deliver)
         self.assertFalse(r.delivered)
@@ -97,7 +100,7 @@ class SendRules(Base):
     def test_missing_config_or_password_fails_safely(self):
         os.environ.pop("GMAIL_APP_PASSWORD")
         self.cfg["paths"]["env"] = str(Path(self.tmp.name) / "no.env")
-        deliver = mailer.make_deliver(self.cfg, {}, smtp_factory=FakeSMTP)
+        deliver = mailer.make_deliver(self.cfg, {}, smtp_factory=FakeSMTP, pause=0)
         r = self.go(day(1), deliver=deliver)
         self.assertFalse(r.delivered)
         self.assertTrue(any("GMAIL_APP_PASSWORD" in a for a in r.alerts))
@@ -143,100 +146,125 @@ def jpeg(path: Path, size: int) -> Path:
     return path
 
 
-class Attachments(unittest.TestCase):
-    """The 17MB cap (7.7): overflow cars get the cover only, the rest follow next time."""
+class PerCarEmails(Base):
+    """One email per car to post, plus an overview sent last (Lei, 2026-12-17)."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.dir = Path(self.tmp.name)
-        self.cfg = cfg()
-        self.cfg["posts"]["max_attach_mb"] = 25 / 1024   # 25 KB cap, 1 KB photos below
-        patcher = mock.patch.object(mailer, "photo_bytes", lambda p, edge: (p.read_bytes(), True))
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.addCleanup(self.tmp.cleanup)
-
-    def photos(self, name, n):
-        d = self.dir / name
-        d.mkdir()
-        return [jpeg(d / f"{i:02d}.jpg", 1024) for i in range(1, n + 1)]
-
-    def event(self, key, stock, n):
-        post = Post("xhs", "mp", [], {}, self.photos(stock, n), None, f"car {key}", stock)
-        return Event(NEW, {"key": key, "stock_no": stock, "listing_id": key}, new_price=1000, post=post)
-
-    def test_overflow_gets_cover_only_and_is_owed(self):
-        result = RunResult("normal", "2026-12-18", events=[self.event(1, "A1", 9), self.event(2, "B2", 9),
-                                                          self.event(3, "C3", 9)])
-        plan = mailer.plan_attachments(result, self.cfg)
-        names = [n for n, _ in plan.files]
-        self.assertEqual(names[:9], [f"A1_{i}.jpg" for i in range(1, 10)])
-        self.assertEqual(names[9:18], [f"B2_{i}.jpg" for i in range(1, 10)])
-        self.assertEqual(names[18:], ["C3_1.jpg"])                     # cover only
-        self.assertEqual(plan.owed, {3})
-        self.assertIn("明天补发", plan.notes[("event", 2)])
-        self.assertLessEqual(plan.total, 25 * 1024)
-
-    def test_owed_photos_are_sent_next_time_numbered_from_2(self):
-        paths = self.photos("C3", 9)[1:]
-        result = RunResult("normal", "2026-12-19", owed=[(3, "car 3", "C3", paths)])
-        plan = mailer.plan_attachments(result, self.cfg)
-        self.assertEqual([n for n, _ in plan.files], [f"C3_{i}.jpg" for i in range(2, 10)])
-        self.assertEqual(plan.sent, {3})
-        self.assertEqual(plan.owed, set())
-
-    def test_picks_come_last_and_are_never_owed(self):
-        pick = Post("xhs", "mp", [], {}, self.photos("P9", 3), None, "pick", "P9")
-        result = RunResult("normal", "2026-12-18", events=[self.event(1, "A1", 9), self.event(2, "B2", 9)],
-                           picks=[(9, pick)])
-        plan = mailer.plan_attachments(result, self.cfg)
-        self.assertEqual([n for n, _ in plan.files][18:], ["P9_1.jpg", "P9_2.jpg", "P9_3.jpg"][:len(plan.files) - 18])
-        self.assertNotIn(9, plan.owed)
-
-
-class EmailContent(Base):
     def setUp(self):
         super().setUp()
         added = new_record(self.recs[0], 900030, "TESTVIN0000000030")
         drop = records()
         drop[3]["sell_price"] -= 1500
+        self.dropped = drop[3]["id"]
         gone = drop.pop(5)
-        self.go(day(1), drop + [added])                             # first absence
+        self.go(day(1), drop + [added], deliver=None)               # observed, not sent; first absence
         self.fetcher.detail_override["/cars/used/test-%d" % gone["id"]] = mock.Mock(status=404, text="")
         FakeSMTP.sent = []
-        self.result = self.go(day(2), drop + [added], force_send=True)
-        self.msg = FakeSMTP.sent[-1]
-        self.html = self.msg.get_body(("html",)).get_content()
+        self.result = self.go(day(2), drop + [added])
+        self.sent = list(FakeSMTP.sent)
+        self.overview = self.sent[-1]
+        self.html = self.overview.get_body(("html",)).get_content()
 
-    def test_subject_and_parts(self):
-        self.assertIn("【今日车源 12/19】", self.msg["Subject"])
-        self.assertIsNotNone(self.msg.get_body(("plain",)))
-        self.assertIn("lei@example.com", self.msg["To"])
+    def test_one_email_per_car_then_the_overview(self):
+        subjects = [m["Subject"] for m in self.sent]
+        # sent last-to-first so the inbox (newest on top) reads overview, new, drop, picks
+        self.assertEqual(len(self.sent), 1 + 1 + 3 + 1)
+        self.assertTrue(subjects[-1].startswith("【今日车源 12/19】"))
+        self.assertTrue(subjects[-2].startswith("【新到 12/19】"))
+        self.assertTrue(subjects[-3].startswith("【降价 12/19】"))
+        self.assertTrue(all(x.startswith("【今日推荐 12/19】") for x in subjects[:3]))
 
-    def test_sections_in_order(self):
-        order = ["今天的发帖安排", "今日推荐", "已下架，请删帖", "常用回复"]
-        pos = [self.html.find(s) for s in order]
-        self.assertTrue(all(p >= 0 for p in pos), pos)
-        self.assertEqual(pos, sorted(pos))
+    def test_car_email_carries_its_posts_replies_and_price_change(self):
+        drop_mail = self.sent[-3]
+        html = drop_mail.get_body(("html",)).get_content()
+        for field in ("【标题】", "【正文】", "【标签】", ">Title<", ">Description<"):
+            self.assertIn(field, html)
+        self.assertNotIn("white-space:pre", html)                   # line breaks never rely on \n
+        self.assertIn("还在吗？", html)
+        self.assertIn("→", html)                                    # old → new total
+        self.assertIsNotNone(drop_mail.get_body(("plain",)))
 
-    def test_delisted_car_is_not_called_sold(self):
-        self.assertIn("【已下架】", self.html)
-        self.assertNotIn("【已售】", self.html)
+    def test_overview_lists_cars_and_carries_the_rest(self):
+        for text in ("今天的发帖安排", "今天要处理的车（5 封单独的邮件）", "已下架，请删帖", "【已下架】", "常用回复"):
+            self.assertIn(text, self.html)
+        self.assertNotIn("【已售】", self.html)                     # no evidence: never "sold"
+        self.assertNotIn("【正文】", self.html)                        # posts are in the car emails
+        self.assertEqual(list(self.overview.iter_attachments()), [])
 
-    def test_copy_friendly_blocks_and_font_sizes(self):
-        self.assertIn("white-space:pre-wrap", self.html)
-        sizes = [int(x) for x in re.findall(r"font-size:(\d+)px", self.html)]
-        self.assertTrue(sizes)
-        self.assertGreaterEqual(min(sizes), 16)
-
-    def test_english_replies_show_their_meaning_in_grey(self):
-        self.assertIn("color:#888", self.html)
+    def test_font_sizes_and_grey_meaning(self):
+        for m in self.sent:
+            html = m.get_body(("html",)).get_content()
+            sizes = [int(x) for x in re.findall(r"font-size:(\d+)px", html)]
+            self.assertGreaterEqual(min(sizes), 16, m["Subject"])
         self.assertIn("英文的意思", self.html)
+        self.assertIn("color:#888", self.html)
 
     def test_no_change_day_renders(self):
-        r = RunResult("normal", "2026-12-20")
-        html = mailer.render_html(r, self.cfg, self.b.general_replies(), mailer.Plan())
+        html = mailer.render_overview(RunResult("normal", "2026-12-20"), self.cfg, self.b.general_replies())
         self.assertIn("没有变化", html)
+
+    def test_partial_failure_keeps_sent_cars_and_resends_the_rest(self):
+        class Flaky(FakeSMTP):
+            def send_message(self, msg):
+                if len(FakeSMTP.sent) == 2:
+                    raise OSError("connection dropped")
+                FakeSMTP.sent.append(msg)
+
+        FakeSMTP.sent = []
+        added = new_record(self.recs[0], 900031, "TESTVIN0000000031")
+        added2 = new_record(self.recs[0], 900032, "TESTVIN0000000032")
+        deliver = mailer.make_deliver(self.cfg, self.b.general_replies(), smtp_factory=Flaky, pause=0)
+        recs = [r for r in records() if r["id"] != self.result.events[-1].car["listing_id"]]
+        r = self.go(day(3), recs + [added, added2], deliver=deliver)
+        self.assertFalse(r.delivered)
+        self.assertEqual(len(r.sent_keys), 2)                       # two picks went out before the drop
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM sends WHERE local_date='2026-12-20'").fetchone()[0], 0)
+        FakeSMTP.sent = []
+        r = self.go(day(3).replace(hour=20), recs + [added, added2])   # Lei retries the same day
+        self.assertTrue(r.delivered)
+        self.assertEqual(sorted(e.car["listing_id"] for e in r.events if e.kind == NEW), [900031, 900032])
+        picks_before = {k for k in self.conn.execute("SELECT key FROM vehicles WHERE last_picked='2026-12-20'")}
+        self.assertGreaterEqual(len(picks_before), 2)
+
+
+class LineRendering(unittest.TestCase):
+    def test_every_line_is_its_own_div(self):
+        html = str(mailer.as_lines("车型：Model Y\n里程：44,210 公里\n\n<b>价格</b>"))
+        self.assertEqual(html, "<div>车型：Model Y</div><div>里程：44,210 公里</div><div><br></div>"
+                               "<div>&lt;b&gt;价格&lt;/b&gt;</div>")
+
+    def test_no_newline_inside_copy_boxes(self):
+        c = cfg()
+        b = Builder(c, None, photos=False)
+        from tests.test_posts import LISTINGS, TESLA, TODAY
+        from car_assistant.vehicle import build_car
+        lst = LISTINGS[TESLA]
+        post = b.post(build_car(TESLA, lst.slug, lst.facts, b.mapper, c), None, TODAY, [], False)
+        cm = mailer.CarMail(1, NEW, "x", post.url, post)
+        msg, _ = mailer.build_car_message(cm, RunResult("normal", "2026-12-18"), email_cfg(c))
+        html = msg.get_body(("html",)).get_content()
+        body = html[html.index("【正文】"):html.index("【标签】")]
+        self.assertNotIn("\n", body[body.index("<div style"):].split("</div>\n")[0])
+        self.assertIn("<div>里程：44,210 公里</div>", html)
+
+
+class AttachmentCap(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cfg = cfg()
+        patcher = mock.patch.object(mailer, "photo_bytes", lambda p, edge: (p.read_bytes(), True))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_names_and_per_email_cap(self):
+        paths = [jpeg(Path(self.tmp.name) / f"{i:02d}.jpg", 1024) for i in range(1, 10)]
+        att = mailer.attach_photos(paths, "576161", self.cfg)
+        self.assertEqual(att.names, [f"576161_{i}.jpg" for i in range(1, 10)])
+        self.assertEqual(att.note, "")
+        self.cfg["posts"]["max_attach_mb"] = 4.5 / 1024              # room for 4 photos
+        att = mailer.attach_photos(paths, "576161", self.cfg)
+        self.assertEqual(len(att.files), 4)
+        self.assertIn("车行网页", att.note)
 
 
 if __name__ == "__main__":

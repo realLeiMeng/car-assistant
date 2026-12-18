@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--bootstrap", action="store_true", help="first run: build the baseline only")
     p.add_argument("--accept-snapshot", action="store_true", help="accept today's lower car count as real")
     p.add_argument("--dry-run", action="store_true",
-                   help="write the email to data/preview.html; send nothing, write nothing to the database")
+                   help="write the emails to data/preview/; send nothing, write nothing to the database")
     p.add_argument("--force-send", action="store_true", help="send even if today's email already went out")
     p.add_argument("--listing-file", help="use a saved listing page instead of fetching (no sold check, no photos)")
     p.add_argument("--no-photos", action="store_true", help="skip detail pages and photo downloads")
@@ -54,14 +54,21 @@ def main(argv: list[str] | None = None) -> int:
     general = builder.general_replies()
 
     def preview(result) -> None:
-        msg, plan = mailer.build_message(result, cfg, general)
+        """Every email as HTML in the preview folder, numbered in inbox order (overview first)."""
         out = Path(cfg["paths"]["preview"])
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(msg.get_body(("html",)).get_content(), encoding="utf-8")
-        print(f"subject: {msg['Subject']}")
-        print(f"preview: {out}")
-        print(f"attachments: {len(plan.files)} photos, {plan.total / 1024 / 1024:.1f} MB"
-              f"{'' if plan.resized else ' (not resized: Pillow missing)'}")
+        out.mkdir(parents=True, exist_ok=True)
+        for old in out.glob("*.html"):
+            old.unlink()
+        messages = list(reversed(mailer.build_all(result, cfg, general)))
+        total = 0
+        for i, (key, msg, att) in enumerate(messages):
+            (out / f"{i:02d}.html").write_text(msg.get_body(("html",)).get_content(), encoding="utf-8")
+            size = att.total if att else 0
+            total += size
+            print(f"{i:02d}.html  {msg['Subject']}" + (f"  ({len(att.files)} photos, {size / 1024 / 1024:.1f} MB)" if att else ""))
+        resized = all(att.resized for _, _, att in messages if att)
+        print(f"preview: {out}/ — {len(messages)} emails, {total / 1024 / 1024:.1f} MB of photos"
+              f"{'' if resized else ' (not resized: Pillow missing)'}")
 
     deliver = preview if args.dry_run else mailer.make_deliver(cfg, general)
 

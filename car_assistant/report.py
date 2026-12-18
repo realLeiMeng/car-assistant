@@ -33,8 +33,13 @@ def _indent(text: str, pad: str = "      ") -> list[str]:
     return [pad + line if line else "" for line in text.split("\n")]
 
 
+def post_lines(post) -> list[str]:
+    """Plain-text posts and replies for one car (also the text part of its own email)."""
+    return [line[4:] if line.startswith("    ") else line for line in _post_block(post)]
+
+
 def _post_block(post) -> list[str]:
-    """Posts and replies under an event (M2). The M3 email lays these out properly."""
+    """Posts and replies under an event, indented."""
     out: list[str] = []
     if hasattr(post, "xhs"):
         out += ["    ── 小红书 Xiaohongshu ──", *_indent(post.xhs), "",
@@ -54,9 +59,10 @@ def _post_block(post) -> list[str]:
     return out
 
 
-def render(result: RunResult, domain: str, general: dict | None = None) -> str:
+def render(result: RunResult, domain: str, general: dict | None = None, posts: bool = True) -> str:
+    """Plain-text report. posts=False: the overview only (posts go in each car's own email)."""
     base = f"https://{domain}"
-    has_posts = any(e.post is not None for e in result.events)
+    has_posts = posts and any(e.post is not None for e in result.events)
     note = ("Event lines show the website price before the doc fee; posts and replies use the fee-inclusive total."
             if has_posts else "Prices are the website price, before the doc fee.")
     out = [subject(result), "", note, ""]
@@ -67,7 +73,7 @@ def render(result: RunResult, domain: str, general: dict | None = None) -> str:
             out.append(f"{title} ({len(items)})")
             for e in items:
                 out.append(f"  - {fmt(e)}")
-                if e.post is not None:
+                if e.post is not None and (posts or not hasattr(e.post, "xhs")):
                     out.extend(_post_block(e.post))
             out.append("")
 

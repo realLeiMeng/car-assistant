@@ -1,0 +1,67 @@
+{#- One car's email (one email per car). Styles are inline: Gmail drops many <style> rules.
+    Every line of a post is its own <div> (filter "lines"), so copying keeps line breaks in any
+    mail app. One copy box per input field. Text is at least 16px. Grey text and the reference
+    area are for the user only and are never part of a post. -#}
+{%- set body = "font-family:-apple-system,'PingFang SC','Microsoft YaHei',Roboto,Arial,sans-serif;font-size:17px;line-height:1.55;color:#111;" -%}
+{%- set box = "word-break:break-word;font-size:16px;line-height:1.6;background:#f6f6f6;border:1px solid #e2e2e2;border-radius:8px;padding:12px;margin:4px 0 14px;" -%}
+{%- set field = "font-size:16px;font-weight:700;margin:12px 0 2px;color:#e33;" -%}
+{%- set h3 = "font-size:19px;font-weight:700;margin:26px 0 4px;border-bottom:2px solid #e33;padding-bottom:3px;" -%}
+{%- set label = "font-size:16px;font-weight:600;margin:14px 0 2px;color:#333;" -%}
+{%- set grey = "font-size:16px;line-height:1.5;color:#888;margin:2px 0 10px;" -%}
+{%- set ref = "font-size:16px;line-height:1.6;background:#fff7e6;border-radius:8px;padding:10px 12px;margin:8px 0 6px;" -%}
+{%- macro reply(r) -%}
+<div style="{{ box }}">{{ r.zh | lines }}</div>
+<div style="{{ box }}">{{ r.en | lines }}</div>
+<div style="{{ grey }}">{{ ("（英文的意思：" ~ r.en_meaning ~ "）") | lines }}</div>
+{%- endmacro -%}
+<!DOCTYPE html>
+<html lang="zh">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ subject }}</title></head>
+<body style="margin:0;padding:0;background:#fff;">
+<div style="{{ body }}max-width:680px;margin:0 auto;padding:12px;">
+
+<div style="font-size:16px;color:#e33;font-weight:700;letter-spacing:1px;">{{ title }}</div>
+<div style="font-size:20px;font-weight:700;margin:2px 0 4px;">{{ headline }}</div>
+{%- if price_change %}<div style="font-size:18px;font-weight:700;color:#c00;">价格：{{ price_change }}</div>{% endif %}
+<div style="{{ grey }}">{{ note }}</div>
+
+<div style="{{ ref }}">
+<div style="font-weight:700;">给你参考，不要复制进帖子</div>
+{%- if url %}<div>车行网页：<a href="{{ url }}">{{ url }}</a></div>{% endif %}
+{%- if post.carfax %}<div>Carfax：<a href="{{ post.carfax }}">打开 Carfax 报告</a></div>{% endif %}
+{%- if photos %}
+<div>照片：附件 {{ photos | first }}{% if photos | length > 1 %} 到 {{ photos | last }}，共 {{ photos | length }} 张{% endif %}。长按附件可以存到相册。</div>
+{%- else %}
+<div>照片：这封邮件没有附照片，请从车行网页保存。</div>
+{%- endif %}
+{%- if photo_note %}<div>{{ photo_note }}</div>{% endif %}
+{%- for n in post.notes %}<div>{{ n }}</div>{% endfor %}
+<div>小红书帖子里不放任何链接（会被当成站外引流）；客户私信时再发车行网页。</div>
+</div>
+
+<div style="{{ h3 }}">小红书</div>
+<div style="{{ field }}">【标题】</div>
+<div style="{{ box }}">{{ post.xhs_title | lines }}</div>
+<div style="{{ field }}">【正文】</div>
+<div style="{{ box }}">{{ post.xhs_body | lines }}</div>
+<div style="{{ field }}">【标签】</div>
+<div style="{{ box }}">{{ post.xhs_tags | lines }}</div>
+
+<div style="{{ h3 }}">Marketplace / Kijiji</div>
+<div style="{{ field }}">Title</div>
+<div style="{{ box }}">{{ post.mp_title | lines }}</div>
+<div style="{{ field }}">Description</div>
+<div style="{{ box }}">{{ post.mp_body | lines }}</div>
+<div style="{{ label }}">其他要填的栏目</div>
+<div style="{{ grey }}">{{ post.checklist | join("\n") | lines }}</div>
+
+<div style="{{ h3 }}">客户常问的回复</div>
+{%- for name, title in [("available", "还在吗？"), ("lower", "能便宜吗？"), ("finance", "能贷款吗？"), ("carfax", "有 Carfax 吗？")] %}
+<div style="{{ label }}">{{ title }}</div>
+{{ reply(post.replies[name]) }}
+{%- endfor %}
+
+<p style="{{ grey }}">这封邮件由程序自动生成。车的资料都来自车行网站；不确定的地方请问 Lei。</p>
+</div>
+</body>
+</html>
