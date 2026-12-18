@@ -1,6 +1,7 @@
 # Copy to config.yaml (not in git) and adjust. Every key is optional: missing keys use
-# the defaults in car_assistant/config.py. This file holds the M1–M3 keys; later
-# milestones add the rest of proposal 0001 section 9.
+# the defaults in car_assistant/config.py. This file holds the M1–M4 keys; later
+# milestones add the rest of proposal 0001 section 9. Keep paths relative: the service runs
+# from /var/lib/car-assistant and can only read and write inside it.
 
 dealer:
   domain: motorone.ca
@@ -33,6 +34,7 @@ posts:
 
 email:
   to: ["<Lei's email>"]        # add the user after M4's three clean days
+  alert_to: ["<Lei's email>"]  # alerts (abnormal run, failed send, crash, data problems): Lei only, never the user
   from: "<dedicated Gmail address>"
   smtp_host: smtp.gmail.com
   smtp_port: 465               # SSL; GMAIL_APP_PASSWORD=... goes in .env (chmod 600)
@@ -63,5 +65,7 @@ paths:
   templates_dir: templates     # mapping, hashtags, replies, lead-ins, claims, email templates
   env: .env                    # GMAIL_APP_PASSWORD; mode 600; not in git
   preview: data/preview        # --dry-run writes one HTML file per email here
+  lock: data/run.lock          # one run at a time; a second run exits with code 3
 
 schedule_tz: America/Vancouver
+heartbeat_url: ""              # healthchecks.io ping URL (pinged on success, <url>/fail on failure); empty -> off

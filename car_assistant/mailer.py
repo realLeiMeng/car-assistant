@@ -238,12 +238,17 @@ def load_env(path: str | Path) -> tuple[dict, list[str]]:
     return values, warnings
 
 
+def smtp_password(cfg: dict) -> tuple[str | None, list[str]]:
+    """The Gmail app password from the environment or .env, plus any .env permission warning."""
+    env, warnings = load_env(cfg["paths"]["env"])
+    password = os.environ.get("GMAIL_APP_PASSWORD") or env.get("GMAIL_APP_PASSWORD")
+    return (password.replace(" ", "") if password else None), warnings   # Google shows it in groups of 4
+
+
 def make_deliver(cfg: dict, general: dict, smtp_factory=smtplib.SMTP_SSL, pause: float = 1.0, sleep=time.sleep):
     """deliver(result) for run(). Records each car whose email went out in result.sent_keys;
     raises on any failure, so the overview and the "sent for date" record wait for a retry."""
-    env, warnings = load_env(cfg["paths"]["env"])
-    password = os.environ.get("GMAIL_APP_PASSWORD") or env.get("GMAIL_APP_PASSWORD")
-    password = password.replace(" ", "") if password else password   # Google shows it in groups of 4
+    password, warnings = smtp_password(cfg)
 
     def deliver(result: RunResult) -> None:
         result.alerts.extend(warnings)

@@ -40,6 +40,7 @@ DEFAULTS: dict = {
     },
     "email": {
         "to": [],                        # Lei only until M4's three clean days, then the user too
+        "alert_to": [],                  # Lei only: alerts never go to the user
         "from": "",                      # the dedicated Gmail address
         "smtp_host": "smtp.gmail.com",
         "smtp_port": 465,                # SSL; password from GMAIL_APP_PASSWORD in .env
@@ -85,8 +86,10 @@ DEFAULTS: dict = {
         "templates_dir": "templates",
         "env": ".env",                   # GMAIL_APP_PASSWORD=...; mode 600, not in git
         "preview": "data/preview",       # folder written by --dry-run: one HTML file per email
+        "lock": "data/run.lock",         # flock: a second run waits for nothing and exits 3
     },
     "schedule_tz": "America/Vancouver",
+    "heartbeat_url": "",                 # healthchecks.io ping URL; empty -> no heartbeat
 }
 
 
@@ -100,9 +103,18 @@ def _merge(base: dict, override: dict) -> dict:
     return out
 
 
+REPO_TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
+
+
 def load(path: str | Path | None) -> dict:
-    """Return the defaults overlaid with the YAML file at path, if it exists."""
+    """Return the defaults overlaid with the YAML file at path, if it exists. A relative
+    templates_dir that doesn't exist from the working directory means the one shipped with
+    the code, so the service can run from its state directory (deploy/)."""
+    cfg = copy.deepcopy(DEFAULTS)
     if path and Path(path).exists():
         with open(path, encoding="utf-8") as f:
-            return _merge(DEFAULTS, yaml.safe_load(f) or {})
-    return copy.deepcopy(DEFAULTS)
+            cfg = _merge(DEFAULTS, yaml.safe_load(f) or {})
+    t = Path(cfg["paths"]["templates_dir"])
+    if not t.is_absolute() and not t.exists() and REPO_TEMPLATES.exists():
+        cfg["paths"]["templates_dir"] = str(REPO_TEMPLATES)
+    return cfg

@@ -36,6 +36,7 @@ class RunResult:
     alerts: list[str] = field(default_factory=list)
     held_back: bool = False       # delisted section withheld (sudden drop awaiting acceptance)
     delivered: bool = False
+    send_failed: bool = False     # a send was attempted and raised (M4: alert + heartbeat /fail)
     picks: list = field(default_factory=list)        # daily picks: (vehicle key, posts.Post)
     sent_keys: set = field(default_factory=set)      # vehicle keys whose own email went out (set by deliver)
 
@@ -373,6 +374,7 @@ def run(
         deliver(result)
     except Exception as e:  # noqa: BLE001 - any delivery failure leaves events pending
         alerts.append(f"delivery failed, unsent changes stay pending for the next run: {e}")
+        result.send_failed = True
         if result.sent_keys:   # per-car emails that did go out are not sent twice
             with conn:
                 _commit_reported(conn, result.events, now_iso, local_date, result, complete=False)

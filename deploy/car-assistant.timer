@@ -1,0 +1,11 @@
+# 07:00 Vancouver time every day. Persistent: a run missed while the VM was off happens at boot.
+[Unit]
+Description=car-assistant: 07:00 America/Vancouver daily
+
+[Timer]
+OnCalendar=*-*-* 07:00 America/Vancouver
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

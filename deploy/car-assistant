@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run car-assistant by hand as the service user, with the service's config and data.
+# Examples: car-assistant --bootstrap | --dry-run | --force-send | --accept-snapshot
+exec sudo -u car-assistant /bin/sh -c 'cd /var/lib/car-assistant && umask 077 &&
+    exec env PYTHONPATH=/opt/car-assistant PYTHONDONTWRITEBYTECODE=1 \
+    /usr/bin/python3 -m car_assistant --config /var/lib/car-assistant/config.yaml "$@"' car-assistant "$@"

@@ -1,0 +1,32 @@
+# Daily run. Installed by deploy/install.sh; started by car-assistant.timer.
+# Code: /opt/car-assistant (read-only). State: /var/lib/car-assistant (config.yaml, .env, data/).
+# Logs: journalctl -u car-assistant.service (journald rotates them).
+[Unit]
+Description=car-assistant: daily inventory emails
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=car-assistant
+Group=car-assistant
+WorkingDirectory=/var/lib/car-assistant
+Environment=PYTHONPATH=/opt/car-assistant
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m car_assistant --config /var/lib/car-assistant/config.yaml
+StateDirectory=car-assistant
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=30min
+# Hardening: the run only needs its state directory and the network.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
